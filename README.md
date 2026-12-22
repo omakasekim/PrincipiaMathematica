@@ -15,7 +15,10 @@ A zero-backend, GitHub-Pages-ready computational mathematics laboratory uniting 
 
 ```sh
 npm install
-npm test        # Vitest mathematical invariant suite across all 6 labs
+npm test        # Vitest mathematical invariant suite across all 6 labs, atlas and share links
+npm run typecheck
 npm run dev     # Local dev server
 npm run build   # Production bundle -> dist/ (base: "./" for GitHub Pages)
 ```
+
+The labs view loads first; the 100-Equation Atlas and KaTeX load when the Atlas tab is opened. Share links (`?state=`) only restore known labs, equations and in-range parameters. See [CHANGELOG.md](CHANGELOG.md).

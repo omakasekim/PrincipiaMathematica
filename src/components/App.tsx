@@ -1,34 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import type { LabId, LabResult } from '../engines/types';
-import { DEFAULT_VORTEX_PARAMS, type VortexParams } from '../engines/vortexBlowup';
-import { DEFAULT_ZETA_PARAMS, type ZetaParams } from '../engines/zetaZero';
-import { DEFAULT_GOLDBACH_PARAMS, type GoldbachParams } from '../engines/goldbachSieves';
-import { DEFAULT_SAT_PARAMS, type SatParams } from '../engines/pVsNpWitness';
-import { DEFAULT_YANGMILLS_PARAMS, type YangMillsParams } from '../engines/yangMillsGap';
-import { DEFAULT_HODGE_PARAMS, type HodgeParams } from '../engines/hodgeCycles';
+import type { VortexParams } from '../engines/vortexBlowup';
+import type { ZetaParams } from '../engines/zetaZero';
+import type { GoldbachParams } from '../engines/goldbachSieves';
+import type { SatParams } from '../engines/pVsNpWitness';
+import type { YangMillsParams } from '../engines/yangMillsGap';
+import type { HodgeParams } from '../engines/hodgeCycles';
 import type { WorkerResponse } from '../workers/computeWorker';
+import { DEFAULT_ALL, parseShareState, type AllParams } from '../state/shareState';
 import { ViewportCanvas } from './ViewportCanvas';
 import { TelemetryPanel } from './TelemetryPanel';
-import { EquationAtlas } from './EquationAtlas';
 import { LabVisualizer } from './LabVisualizer';
 
-interface AllParams {
-  VortexBlowup: VortexParams;
-  ZetaZero: ZetaParams;
-  GoldbachSieves: GoldbachParams;
-  PvsNPWitness: SatParams;
-  YangMillsGap: YangMillsParams;
-  HodgeCycles: HodgeParams;
-}
-
-const DEFAULT_ALL: AllParams = {
-  VortexBlowup: DEFAULT_VORTEX_PARAMS,
-  ZetaZero: DEFAULT_ZETA_PARAMS,
-  GoldbachSieves: DEFAULT_GOLDBACH_PARAMS,
-  PvsNPWitness: DEFAULT_SAT_PARAMS,
-  YangMillsGap: DEFAULT_YANGMILLS_PARAMS,
-  HodgeCycles: DEFAULT_HODGE_PARAMS,
-};
+// The atlas carries KaTeX and the 100-entry dataset; the labs view, shown first, needs neither.
+const EquationAtlas = lazy(() => import('./EquationAtlas').then((m) => ({ default: m.EquationAtlas })));
 
 const LAB_META: { id: LabId; title: string; subtitle: string }[] = [
   { id: 'VortexBlowup', title: '1. VortexBlowup — 3D Navier–Stokes & Euler Lab', subtitle: 'Pseudo-spectral 3D FFT vorticity stretching, energy-enstrophy balance & BKM integral' },
@@ -100,21 +85,16 @@ export function App() {
   useEffect(() => {
     let initLab: LabId = 'ZetaZero';
     let initParams: AllParams = DEFAULT_ALL;
-    try {
-      const q = new URLSearchParams(location.search).get('state');
-      if (q) {
-        const parsed = JSON.parse(atob(q));
-        if (parsed.viewMode === 'atlas' || parsed.viewMode === 'labs') setViewMode(parsed.viewMode);
-        if (typeof parsed.selectedEqId === 'number') setSelectedEqId(parsed.selectedEqId);
-        if (Array.isArray(parsed.pinnedEqIds)) setPinnedEqIds(parsed.pinnedEqIds);
-        if (parsed.lab && parsed.params) {
-          initLab = parsed.lab;
-          initParams = { ...DEFAULT_ALL, [initLab]: { ...DEFAULT_ALL[initLab as LabId], ...parsed.params } };
-          setActiveLab(initLab);
-          setAllParams(initParams);
-        }
-      }
-    } catch { /* ignore malformed URL state */ }
+    const shared = parseShareState(new URLSearchParams(location.search).get('state'));
+    if (shared.viewMode) setViewMode(shared.viewMode);
+    if (shared.selectedEqId !== undefined) setSelectedEqId(shared.selectedEqId);
+    if (shared.pinnedEqIds) setPinnedEqIds(shared.pinnedEqIds);
+    if (shared.lab && shared.params) {
+      initLab = shared.lab;
+      initParams = { ...DEFAULT_ALL, [initLab]: shared.params };
+      setActiveLab(initLab);
+      setAllParams(initParams);
+    }
     spawnWorker();
     runLab(initLab, initParams[initLab]);
     return () => { workerRef.current?.terminate(); };
@@ -471,16 +451,18 @@ export function App() {
           />
         </main>
       ) : (
-        <EquationAtlas
-          selectedId={selectedEqId}
-          pinnedIds={pinnedEqIds}
-          onSelectId={setSelectedEqId}
-          onTogglePin={togglePin}
-          onJumpToLab={(labId) => {
-            handleLabChange(labId);
-            runLab(labId, allParams[labId]);
-          }}
-        />
+        <Suspense fallback={<div className="empty-state">Loading the equation atlas…</div>}>
+          <EquationAtlas
+            selectedId={selectedEqId}
+            pinnedIds={pinnedEqIds}
+            onSelectId={setSelectedEqId}
+            onTogglePin={togglePin}
+            onJumpToLab={(labId) => {
+              handleLabChange(labId);
+              runLab(labId, allParams[labId]);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );
