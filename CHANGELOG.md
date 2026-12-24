@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [1.2.0] - 2026-12-24
 
 ### Fixed
 - YangMillsGap: the heat bath sampled a wrong distribution (`rng() * rng()` where one squared random number is needed). At a = 1 the mean link was 0.2498 instead of 0.2402. The two-dimensional plaquette now follows the exact I₂(β)/I₁(β). The strong-coupling check passed without a test when no point was at strong coupling. The correlator showed absolute values of noise as a mass; it now has errors.
