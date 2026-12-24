@@ -14,7 +14,7 @@ export const DEFAULT_ZETA_PARAMS: ZetaParams = {
   gueCount: 80,
 };
 
-// Riemann-Siegel theta function via Stirling asymptotic series (accurate to ~1e-12 for t >= 5)
+// Riemann-Siegel theta function via Stirling asymptotic series (error below 1e-9 for t >= 6, below 1e-12 for t >= 14)
 export function riemannSiegelTheta(t: number): number {
   if (t <= 0) return 0;
   const t2 = t * t;
@@ -24,7 +24,9 @@ export function riemannSiegelTheta(t: number): number {
     Math.PI / 8 +
     1 / (48 * t) +
     7 / (5760 * t * t2) +
-    31 / (80640 * t * t2 * t2);
+    31 / (80640 * t * t2 * t2) +
+    127 / (430080 * t * t2 * t2 * t2) +
+    511 / (1216512 * t * t2 * t2 * t2 * t2);
   return term;
 }
 
@@ -33,99 +35,137 @@ function cMul(ar: number, ai: number, br: number, bi: number): [number, number] 
   return [ar * br - ai * bi, ar * bi + ai * br];
 }
 
-// High-accuracy Euler-Maclaurin zeta(1/2 + it) (accurate to ~1e-12 for t <= 60)
-function evalZetaEulerMaclaurin(t: number): { re: number; im: number } {
-  const N = 32;
+// Bernoulli numbers B_2, B_4, ..., B_24.
+const BERNOULLI = [
+  1 / 6, -1 / 30, 1 / 42, -1 / 30, 5 / 66, -691 / 2730, 7 / 6, -3617 / 510, 43867 / 798, -174611 / 330, 854513 / 138, -236364091 / 2730,
+];
+
+/**
+ * zeta(sigma + i t) by Euler-Maclaurin summation, s != 1. The number of terms grows with t, so the
+ * truncation error stays below double precision rounding for the heights used here (t < 1000).
+ */
+export function zetaAt(sigma: number, t: number): { re: number; im: number } {
+  const N = Math.max(20, Math.ceil(Math.abs(t) / 2) + 15);
   let sr = 0, si = 0;
   for (let n = 1; n < N; n++) {
-    const r = Math.pow(n, -0.5);
+    const r = Math.pow(n, -sigma);
     const ang = -t * Math.log(n);
     sr += r * Math.cos(ang);
     si += r * Math.sin(ang);
   }
-  const lnN = Math.log(N);
-  const cN = Math.cos(-t * lnN), sN = Math.sin(-t * lnN);
-  const rHalf = Math.pow(N, -0.5);
-  // N^{1-s}/(s-1) + 0.5 * N^{-s}
-  const numR = Math.pow(N, 0.5) * cN, numI = Math.pow(N, 0.5) * sN;
-  const denR = -0.5, denI = t;
-  const den2 = denR * denR + denI * denI;
-  sr += (numR * denR + numI * denI) / den2 + 0.5 * rHalf * cN;
-  si += (numI * denR - numR * denI) / den2 + 0.5 * rHalf * sN;
+  // N^{-s}, then N^{1-s}/(s-1) + N^{-s}/2
+  const mag = Math.pow(N, -sigma);
+  const ang = -t * Math.log(N);
+  const nr = mag * Math.cos(ang), ni = mag * Math.sin(ang);
+  const dr = sigma - 1;
+  const d2 = dr * dr + t * t;
+  sr += (N * (nr * dr + ni * t)) / d2 + 0.5 * nr;
+  si += (N * (ni * dr - nr * t)) / d2 + 0.5 * ni;
 
-  // Bernoulli asymptotic correction: sum_{k=1}^{5} (B_{2k} / (2k)!) * s(s+1)...(s+2k-2) * N^{-(s+2k-1)}
-  const bern = [1 / 6, -1 / 30, 1 / 42, -1 / 30, 5 / 66];
-  const nInv = 1 / N;
-  // term_1 = (B2/2!) * s * N^{-s-1}
-  let pR = rHalf * cN * nInv;
-  let pI = rHalf * sN * nInv;
-  [pR, pI] = cMul(pR, pI, 0.5, t);
+  // sum_k B_{2k}/(2k)! * s(s+1)...(s+2k-2) * N^{-(s+2k-1)}
+  let [pR, pI] = cMul(nr / N, ni / N, sigma, t);
   let fact = 2;
-  sr += (bern[0] / fact) * pR;
-  si += (bern[0] / fact) * pI;
-
-  for (let k = 2; k <= bern.length; k++) {
-    // Multiply by (s + 2k - 3)(s + 2k - 2) * N^{-2}
-    const a1 = 0.5 + (2 * k - 3);
-    const a2 = 0.5 + (2 * k - 2);
-    [pR, pI] = cMul(pR, pI, a1, t);
-    [pR, pI] = cMul(pR, pI, a2, t);
-    pR *= nInv * nInv;
-    pI *= nInv * nInv;
-    fact *= (2 * k - 1) * (2 * k);
-    sr += (bern[k - 1] / fact) * pR;
-    si += (bern[k - 1] / fact) * pI;
+  for (let k = 1; k <= BERNOULLI.length; k++) {
+    if (k > 1) {
+      [pR, pI] = cMul(pR, pI, sigma + 2 * k - 3, t);
+      [pR, pI] = cMul(pR, pI, sigma + 2 * k - 2, t);
+      pR /= N * N;
+      pI /= N * N;
+      fact *= (2 * k - 1) * (2 * k);
+    }
+    sr += (BERNOULLI[k - 1] / fact) * pR;
+    si += (BERNOULLI[k - 1] / fact) * pI;
   }
   return { re: sr, im: si };
 }
 
 // Hardy's real-valued function Z(t) = exp(i * theta(t)) * zeta(1/2 + i*t)
 export function hardyZ(t: number): number {
-  if (t < 45) {
-    const z = evalZetaEulerMaclaurin(t);
-    const th = riemannSiegelTheta(t);
-    return z.re * Math.cos(th) - z.im * Math.sin(th);
-  }
+  const z = zetaAt(0.5, t);
   const th = riemannSiegelTheta(t);
-  const a = Math.sqrt(t / (2 * Math.PI));
-  const N = Math.floor(a);
-  const p = a - N;
-
-  let mainSum = 0;
-  for (let n = 1; n <= N; n++) {
-    mainSum += Math.cos(th - t * Math.log(n)) / Math.sqrt(n);
-  }
-  mainSum *= 2;
-
-  // Riemann-Siegel C0(p) and C1(p) remainder terms
-  const z = 2 * p - 1;
-  const denom = Math.cos(Math.PI * z);
-  let c0: number;
-  if (Math.abs(denom) < 1e-6) {
-    // Smooth Taylor limit around p = 0.25 or 0.75 (where cos(pi*(2p-1)) -> 0)
-    const eps = p - (p < 0.5 ? 0.25 : 0.75);
-    c0 = (p < 0.5 ? 1 : -1) * (Math.SQRT1_2 * (1 - 2 * eps));
-  } else {
-    c0 = Math.cos(2 * Math.PI * (p * p - p - 1 / 16)) / Math.cos(2 * Math.PI * p);
-  }
-
-  // Numerical third derivative approximation of C0 for C1 = -(1 / (96 pi^2)) C0'''(p)
-  const h = 1e-3;
-  const psi = (u: number) => {
-    const d = Math.cos(2 * Math.PI * u);
-    if (Math.abs(d) < 1e-5) return 0;
-    return Math.cos(2 * Math.PI * (u * u - u - 1 / 16)) / d;
-  };
-  const d3 = (psi(p + 2 * h) - 2 * psi(p + h) + 2 * psi(p - h) - psi(p - 2 * h)) / (2 * h * h * h);
-  const c1 = -d3 / (96 * Math.PI * Math.PI);
-
-  const sign = (N - 1) % 2 === 0 ? 1 : -1;
-  const invSqrtA = Math.pow(t / (2 * Math.PI), -0.25);
-  const rem = sign * invSqrtA * (c0 + c1 * Math.pow(t / (2 * Math.PI), -0.5));
-  return mainSum + rem;
+  return z.re * Math.cos(th) - z.im * Math.sin(th);
 }
 
-// Bracketed Brent/bisection root refinement
+/** C0(p) = cos(2 pi (p^2 - p - 1/16)) / cos(2 pi p); the quotient tends to 1/2 at p = 1/4 and 3/4. */
+function siegelC0(p: number): number {
+  const d = Math.cos(2 * Math.PI * p);
+  if (Math.abs(d) > 1e-3) return Math.cos(2 * Math.PI * (p * p - p - 1 / 16)) / d;
+  // C0 is entire: near a removable point take the mean over a small circle around it.
+  let sum = 0;
+  const M = 16, r = 0.05;
+  for (let j = 0; j < M; j++) {
+    const a = (2 * Math.PI * (j + 0.5)) / M;
+    const x = p + r * Math.cos(a), y = r * Math.sin(a);
+    // cos(A + iB) = cos A cosh B - i sin A sinh B
+    const A = 2 * Math.PI * (x * x - y * y - x - 1 / 16), B = 2 * Math.PI * (2 * x * y - y);
+    const C = 2 * Math.PI * x, D = 2 * Math.PI * y;
+    const ar = Math.cos(A) * Math.cosh(B), ai = -Math.sin(A) * Math.sinh(B);
+    const br = Math.cos(C) * Math.cosh(D), bi = -Math.sin(C) * Math.sinh(D);
+    sum += (ar * br + ai * bi) / (br * br + bi * bi);
+  }
+  return sum / M;
+}
+
+/** Riemann-Siegel formula with the remainder terms C0 and C1, for comparison with the exact value. */
+export function riemannSiegelZ(t: number): number {
+  const th = riemannSiegelTheta(t);
+  const tau = t / (2 * Math.PI);
+  const N = Math.floor(Math.sqrt(tau));
+  const p = Math.sqrt(tau) - N;
+  let main = 0;
+  for (let n = 1; n <= N; n++) main += Math.cos(th - t * Math.log(n)) / Math.sqrt(n);
+  // C1(p) = -(third derivative of C0)(p) / (96 pi^2), by central differences
+  const h = 1e-2;
+  const d3 = (siegelC0(p + 2 * h) - 2 * siegelC0(p + h) + 2 * siegelC0(p - h) - siegelC0(p - 2 * h)) / (2 * h * h * h);
+  const c1 = -d3 / (96 * Math.PI * Math.PI);
+  return 2 * main + (N % 2 === 1 ? 1 : -1) * Math.pow(tau, -0.25) * (siegelC0(p) + c1 / Math.sqrt(tau));
+}
+
+/**
+ * Number of zeros with 0 < Im(rho) < T, from the argument principle:
+ * N(T) = theta(T)/pi + 1 + arg zeta(1/2 + iT)/pi, with the argument followed from Re(s) = 2.
+ */
+export function countZerosBelow(T: number): number {
+  let sigma = 2;
+  let z = zetaAt(sigma, T);
+  let arg = Math.atan2(z.im, z.re);
+  let step = 1 / 16;
+  while (sigma > 0.5) {
+    const next = Math.max(0.5, sigma - step);
+    const w = zetaAt(next, T);
+    const turn = Math.atan2(w.im * z.re - w.re * z.im, w.re * z.re + w.im * z.im);
+    if (Math.abs(turn) > 0.5 && step > 1e-9) {
+      step /= 2;
+      continue;
+    }
+    arg += turn;
+    sigma = next;
+    z = w;
+  }
+  return Math.round(riemannSiegelTheta(T) / Math.PI + 1 + arg / Math.PI) + 0; // no negative zero
+}
+
+/** Zeros of Z in [a, b]. The scan is refined until it finds as many as the argument principle counts. */
+export function findZeros(a: number, b: number, samples: number): { zeros: number[]; expected: number; firstIndex: number } {
+  const below = countZerosBelow(a);
+  const expected = countZerosBelow(b) - below;
+  let zeros: number[] = [];
+  for (let n = samples, round = 0; round < 6; n *= 2, round++) {
+    zeros = [];
+    let prevT = a, prevZ = hardyZ(a);
+    for (let i = 1; i <= n; i++) {
+      const t = a + (i * (b - a)) / n;
+      const z = hardyZ(t);
+      if (prevZ > 0 !== z > 0) zeros.push(refineRoot(hardyZ, prevT, t));
+      prevT = t;
+      prevZ = z;
+    }
+    if (zeros.length >= expected) break;
+  }
+  return { zeros, expected, firstIndex: below + 1 };
+}
+
+// Root refinement by bisection of a bracket
 function refineRoot(f: (x: number) => number, a: number, b: number): number {
   let lo = a, hi = b;
   let flo = f(lo);
@@ -163,24 +203,17 @@ export function runZetaZero(params: ZetaParams, onProgress?: ProgressCallback): 
   const samples = Math.max(200, Math.min(3000, params.samples));
 
   const curvePts: { x: number; y: number }[] = [];
-  const zeros: number[] = [];
   const dt = (tMax - tMin) / samples;
-
-  let prevT = tMin;
-  let prevZ = hardyZ(prevT);
-  curvePts.push({ x: prevT, y: prevZ });
-
-  for (let i = 1; i <= samples; i++) {
+  let rsError = 0;
+  for (let i = 0; i <= samples; i++) {
     const t = tMin + i * dt;
-    const z = hardyZ(t);
-    curvePts.push({ x: t, y: z });
-    if (prevZ * z <= 0 && Math.abs(z - prevZ) > 1e-14) {
-      zeros.push(refineRoot(hardyZ, prevT, t));
-    }
-    prevT = t;
-    prevZ = z;
-    if (i % 150 === 0) onProgress?.(0.5 * (i / samples), `Scanning Z(t) at t=${t.toFixed(1)}`);
+    const y = hardyZ(t);
+    curvePts.push({ x: t, y });
+    if (t >= 2 * Math.PI) rsError = Math.max(rsError, Math.abs(riemannSiegelZ(t) - y));
+    if (i % 150 === 0) onProgress?.(0.3 * (i / samples), `Evaluating Z(t) at t=${t.toFixed(1)}`);
   }
+  const { zeros, expected: expectedCount, firstIndex } = findZeros(tMin, tMax, samples);
+  onProgress?.(0.6, `Found ${zeros.length} of ${expectedCount} zeros`);
 
   // Gram points inside [tMin, tMax]
   const nStart = Math.max(0, Math.ceil(riemannSiegelTheta(tMin) / Math.PI));
@@ -197,34 +230,21 @@ export function runZetaZero(params: ZetaParams, onProgress?: ProgressCallback): 
     }
   }
 
-  // Turing's method expected zero count over [tMin, tMax]
-  const expectedCount = smoothZeroCount(tMax) - smoothZeroCount(tMin);
-  const countDelta = Math.abs(zeros.length - expectedCount);
-
-  // Collect extra zeros for GUE nearest-neighbor spacing histogram
+  // Further zeros above the window for the spacing histogram
   const spacingZeros = zeros.slice();
-  if (spacingZeros.length < params.gueCount) {
-    let cur = Math.max(tMax, 14);
-    let pz = hardyZ(cur);
-    const step = 0.14;
-    while (spacingZeros.length < params.gueCount && cur < 600) {
-      const nxt = cur + step;
-      const nz = hardyZ(nxt);
-      if (pz * nz <= 0) spacingZeros.push(refineRoot(hardyZ, cur, nxt));
-      cur = nxt;
-      pz = nz;
-    }
+  let spacingComplete = zeros.length === expectedCount;
+  for (let cur = tMax; spacingZeros.length < params.gueCount && cur < 900; cur += 20) {
+    const more = findZeros(cur, cur + 20, 200);
+    spacingComplete &&= more.zeros.length === more.expected;
+    spacingZeros.push(...more.zeros);
   }
+  if (spacingZeros.length > params.gueCount && zeros.length < params.gueCount) spacingZeros.length = params.gueCount;
   onProgress?.(0.85, 'Computing GUE spacing & pair correlation');
 
-  // Normalized spacings delta_n = (gamma_{n+1} - gamma_n) * ln(gamma_n / (2 pi)) / (2 pi)
+  // Unfolded spacings: the smooth count theta(t)/pi grows by one per zero on average
   const spacings: number[] = [];
   for (let i = 0; i + 1 < spacingZeros.length; i++) {
-    const g1 = spacingZeros[i];
-    const g2 = spacingZeros[i + 1];
-    const density = Math.log(g1 / (2 * Math.PI)) / (2 * Math.PI);
-    const s = (g2 - g1) * density;
-    if (s > 0 && s < 4) spacings.push(s);
+    spacings.push((riemannSiegelTheta(spacingZeros[i + 1]) - riemannSiegelTheta(spacingZeros[i])) / Math.PI);
   }
 
   const bins = 16;
@@ -232,8 +252,8 @@ export function runZetaZero(params: ZetaParams, onProgress?: ProgressCallback): 
   const binW = maxS / bins;
   const counts = new Array<number>(bins).fill(0);
   for (const s of spacings) {
-    const b = Math.min(bins - 1, Math.floor(s / binW));
-    counts[b]++;
+    const b = Math.floor(s / binW);
+    if (b < bins) counts[b]++;
   }
   const histPts = counts.map((c, i) => ({
     x: (i + 0.5) * binW,
@@ -249,6 +269,22 @@ export function runZetaZero(params: ZetaParams, onProgress?: ProgressCallback): 
     poissonPts.push({ x: s, y: Math.exp(-s) });
   }
 
+  // Largest distance between the empirical distribution and each model (Kolmogorov-Smirnov)
+  const sorted = [...spacings].sort((a, b) => a - b);
+  const distance = (cdf: (s: number) => number) =>
+    sorted.reduce((d, s, i) => Math.max(d, Math.abs(cdf(s) - i / sorted.length), Math.abs(cdf(s) - (i + 1) / sorted.length)), 0);
+  const gueCdf = (s: number) => {
+    const n = 200;
+    let sum = 0; // midpoint rule on the surmise density
+    for (let i = 0; i < n; i++) {
+      const x = ((i + 0.5) * s) / n;
+      sum += (32 / (Math.PI * Math.PI)) * x * x * Math.exp((-4 * x * x) / Math.PI);
+    }
+    return (sum * s) / n;
+  };
+  const dGue = distance(gueCdf);
+  const dPoisson = distance((s) => 1 - Math.exp(-s));
+
   // Verify first known zero gamma_1 = 14.1347251417... if in range
   const firstKnownZero = 14.134725141734694;
   const nearFirst = zeros.find((z) => Math.abs(z - firstKnownZero) < 0.05);
@@ -259,29 +295,30 @@ export function runZetaZero(params: ZetaParams, onProgress?: ProgressCallback): 
     summary: {
       'Height Range': `[${tMin}, ${tMax}]`,
       'Zeros Detected': zeros.length,
-      'Riemann–von Mangoldt ΔN': expectedCount.toFixed(2),
+      'Zeros Counted by N(T)': expectedCount,
+      'Riemann–Siegel Error (max)': rsError.toExponential(1),
       'Gram Points': gramPoints.length,
       'Gram Violations': gramViolations,
       'Mean Norm. Spacing': spacings.length ? (spacings.reduce((a, b) => a + b, 0) / spacings.length).toFixed(3) : '—',
     },
     invariants: [
       {
-        name: 'Turing Zero-Count Audit |#zeros − ΔN(T)|',
-        value: countDelta.toFixed(2),
-        target: '< 2.0',
-        passed: countDelta < 2.0,
+        name: 'Every Zero on the Line: sign changes = N(T₂) − N(T₁)',
+        value: `${zeros.length} = ${expectedCount}`,
+        target: 'equal (argument principle)',
+        passed: zeros.length === expectedCount,
       },
       {
-        name: 'First Zero Verification |γ₁ − 14.134725|',
+        name: nearFirst !== undefined ? 'First Zero |γ₁ − 14.134725142|' : 'Evaluator Check |Z(γ₁)|',
         value: firstErr.toExponential(2),
-        target: '< 1e-4',
-        passed: firstErr < 1e-4,
+        target: '< 1e-8',
+        passed: firstErr < 1e-8,
       },
       {
-        name: 'Level Repulsion (min spacing > 0)',
-        value: spacings.length ? Math.min(...spacings).toFixed(4) : '0',
-        target: '> 0 (GUE)',
-        passed: spacings.length > 0 && Math.min(...spacings) > 0,
+        name: 'Spacings Closer to GUE than to Poisson',
+        value: `distance ${dGue.toFixed(3)} vs ${dPoisson.toFixed(3)}`,
+        target: 'GUE < Poisson',
+        passed: spacingComplete && spacings.length > 0 && dGue < dPoisson,
       },
     ],
     charts: [
@@ -317,15 +354,16 @@ export function runZetaZero(params: ZetaParams, onProgress?: ProgressCallback): 
       title: 'Refined Non-Trivial Zeros γ_k (First 12 in Window)',
       columns: ['Index', 'Zero γ_k', '|Z(γ_k)|', 'θ(γ_k)/π'],
       rows: zeros.slice(0, 12).map((z, i) => [
-        i + 1,
+        firstIndex + i,
         z.toFixed(9),
         Math.abs(hardyZ(z)).toExponential(2),
         (riemannSiegelTheta(z) / Math.PI).toFixed(4),
       ]),
     },
     notes: [
-      'Evaluated via Riemann–Siegel expansion with C₀, C₁ remainder terms (Euler–Maclaurin for t < 12) and bracketed root refinement.',
-      'Empirical spacings exhibit quadratic level repulsion p(s) ~ s² matching the GUE random-matrix universality class (Montgomery–Odlyzko).',
+      'Z(t) is evaluated by Euler–Maclaurin summation; the Riemann–Siegel formula with C₀ and C₁ is computed next to it and its largest deviation is shown. Zeros are refined by bisection.',
+      'N(T) is counted with the argument principle, following arg ζ from Re(s) = 2 to 1/2. Double precision, no interval arithmetic: a numerical check, not a proof.',
+      'Low zeros are few and more regular than the limit law. The GUE statistics (Montgomery–Odlyzko) are a conjecture supported by computation.',
     ],
     elapsedMs: performance.now() - t0,
   };

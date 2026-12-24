@@ -51,8 +51,8 @@ function ChartCanvas({ chart }: { chart: ChartSpec }) {
       const right = s.yAxis === 'right';
       for (const p of s.points) {
         if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
-        if (p.x < xMin || p.x > xMax) continue;
-        const yv = chart.yLog ? Math.log10(Math.max(1e-9, p.y)) : p.y;
+        if (p.x < xMin || p.x > xMax || (chart.yLog && p.y <= 0)) continue;
+        const yv = chart.yLog ? Math.log10(p.y) : p.y;
         if (right) {
           if (yv < yRMin) yRMin = yv;
           if (yv > yRMax) yRMax = yv;
@@ -74,7 +74,7 @@ function ChartCanvas({ chart }: { chart: ChartSpec }) {
 
     const toX = (x: number) => padL + ((x - xMin) / (xMax - xMin)) * pw;
     const toYL = (y: number) => {
-      const yv = chart.yLog ? Math.log10(Math.max(1e-9, y)) : y;
+      const yv = chart.yLog ? Math.log10(y) : y;
       return padT + ph - ((yv - yLMin) / (yLMax - yLMin)) * ph;
     };
     const toYR = (y: number) => padT + ph - ((y - yRMin) / (yRMax - yRMin)) * ph;
@@ -133,7 +133,9 @@ function ChartCanvas({ chart }: { chart: ChartSpec }) {
       }
     }
 
-    for (const s of visibleSeries) {
+    for (const series of visibleSeries) {
+      // A logarithmic axis has no place for values that are not positive.
+      const s = chart.yLog ? { ...series, points: series.points.filter((p) => p.y > 0) } : series;
       const toY = s.yAxis === 'right' ? toYR : toYL;
       ctx.save();
       ctx.strokeStyle = s.color;
@@ -190,7 +192,8 @@ function ChartCanvas({ chart }: { chart: ChartSpec }) {
       ctx.setLineDash([]);
       const xVal = xMin + ((hoverX - padL) / pw) * (xMax - xMin);
       const parts: string[] = [`x=${xVal.toFixed(3)}`];
-      for (const s of visibleSeries) {
+      for (const series of visibleSeries) {
+        const s = chart.yLog ? { ...series, points: series.points.filter((p) => p.y > 0) } : series;
         if (!s.points.length) continue;
         let best = s.points[0];
         let bestD = Math.abs(best.x - xVal);
@@ -203,7 +206,7 @@ function ChartCanvas({ chart }: { chart: ChartSpec }) {
         ctx.beginPath();
         ctx.arc(toX(best.x), toY(best.y), 4.2, 0, Math.PI * 2);
         ctx.fill();
-        parts.push(`${s.name}: ${best.y.toFixed(4)}`);
+        parts.push(`${s.name}: ${best.y !== 0 && Math.abs(best.y) < 1e-3 ? best.y.toExponential(3) : best.y.toFixed(4)}`);
       }
       setHoverText(parts.join('  |  '));
     }
@@ -226,27 +229,32 @@ function ChartCanvas({ chart }: { chart: ChartSpec }) {
     draw();
   }, [chart, hidden, zoom]);
 
+  // React registers wheel listeners as passive, and then the page would scroll while the chart zooms.
+  useEffect(() => {
+    const c = canvasRef.current;
+    if (!c) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = c.getBoundingClientRect();
+      const f = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      setZoom((prev) => {
+        const [z0, z1] = prev ?? [0, 1];
+        const span = z1 - z0;
+        const nextSpan = Math.max(0.05, Math.min(1, span * (e.deltaY < 0 ? 0.78 : 1.28)));
+        const start = Math.max(0, Math.min(1 - nextSpan, z0 + f * (span - nextSpan)));
+        return nextSpan >= 0.99 ? null : [start, start + nextSpan];
+      });
+    };
+    c.addEventListener('wheel', onWheel, { passive: false });
+    return () => c.removeEventListener('wheel', onWheel);
+  }, []);
+
   return (
     <div className="chart-card">
       <canvas
         ref={canvasRef}
         width={680}
         height={240}
-        onWheel={(e) => {
-          e.preventDefault();
-          const rect = e.currentTarget.getBoundingClientRect();
-          const f = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-          const [z0, z1] = zoom ?? [0, 1];
-          const span = z1 - z0;
-          const factor = e.deltaY < 0 ? 0.78 : 1.28;
-          const nextSpan = Math.max(0.05, Math.min(1, span * factor));
-          const center = z0 + f * span;
-          let n0 = center - f * nextSpan;
-          let n1 = n0 + nextSpan;
-          if (n0 < 0) { n1 -= n0; n0 = 0; }
-          if (n1 > 1) { n0 -= (n1 - 1); n1 = 1; }
-          setZoom(nextSpan >= 0.99 ? null : [Math.max(0, n0), Math.min(1, n1)]);
-        }}
         onDoubleClick={() => setZoom(null)}
         onMouseMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();

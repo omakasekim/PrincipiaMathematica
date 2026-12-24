@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- YangMillsGap: the heat bath sampled a wrong distribution (`rng() * rng()` where one squared random number is needed). At a = 1 the mean link was 0.2498 instead of 0.2402. The two-dimensional plaquette now follows the exact I₂(β)/I₁(β). The strong-coupling check passed without a test when no point was at strong coupling. The correlator showed absolute values of noise as a mass; it now has errors.
+- ZetaZero: above t = 45 zeros were printed with 9 decimals but were right to 3 or 4. The zero count allowed an error of 2; it now must equal N(T) from the argument principle. The table shows the true index of each zero. The Riemann–Siegel correction had wrong limits at p = 1/4 and 3/4.
+- GoldbachSieves: the Hardy–Littlewood base curve had no points, some ranges had no n divisible by 6, "verified" covered a sample only, and the peak at α = 1/6 counted as a minor arc.
+- PvsNPWitness: a restart could drop a learned unit clause; a search that reached its limit counted as unsatisfiable; the XOR backbone was the rank; the 2-XOR and 4-XOR thresholds were wrong (now 0.5 and 0.977).
+- HodgeCycles: the period for degree 2 was shown as 1 (it is π/2). Degrees that cannot be used were dropped in silence and now give an error. The drawn Fermat curve did not satisfy its equation.
+- VortexBlowup: strong flows stopped before the final time without a word. The energy check now covers every step. The particles followed contours of the vorticity; they now follow the velocity.
+- Atlas: corrected statements 4, 37, 39, 40, 43, 47, 55, 58, 61, 64, 79, 83, 84, 87, 88, 90, 93, 96 and 99, among them the sign of the Yang–Mills action and the operator to which the index formula applies. About 45 visuals did not show their equation (Einstein's equations and the index theorem had an elliptic curve), had sliders without effect, or drew invented curves (3-SAT); they are replaced by computed ones.
+- Exports joined new slider values with an old result; the CSV held only the first chart; "copied" appeared when copying had failed. A new run waited for the old one to end. Results of other parameters are now marked.
+
+### Added
+- Reference tests against published zeros, exhaustive SAT search, exact Bessel ratios, direct Fourier sums, exact integers and closed forms (43 tests in total).
+
 ## [1.1.0] - 2026-12-22
 
 ### Fixed

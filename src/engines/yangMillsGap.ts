@@ -22,7 +22,7 @@ export const DEFAULT_YANGMILLS_PARAMS: YangMillsParams = {
   seed: 1370359,
 };
 
-function mulberry32(seed: number): () => number {
+export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -59,28 +59,31 @@ function qUnit(a: Quat): Quat {
   return [a[0] / n, a[1] / n, a[2] / n, a[3] / n];
 }
 
-function randomSU2(rng: () => number): Quat {
+export function randomSU2(rng: () => number): Quat {
   // Uniform on S^3 via Marsaglia / Gaussian projection
   const g = () => Math.sqrt(-2 * Math.log(Math.max(1e-12, rng()))) * Math.cos(2 * Math.PI * rng());
   return qUnit([g(), g(), g(), g()]);
 }
 
-// Creutz heat-bath sampling for P(x0) ~ sqrt(1 - x0^2) * exp(alpha * x0), x0 in [-1, 1]
-function sampleCreutzX0(alpha: number, rng: () => number): number {
-  if (alpha < 1e-6) {
-    // Uniform on S^3 => x0 = cos(theta)
-    const q = randomSU2(rng);
-    return q[0];
-  }
+// Creutz heat bath: samples P(x0) ~ sqrt(1 - x0^2) * exp(alpha * x0) on [-1, 1].
+// x0 comes from the exponential part and is accepted with probability sqrt(1 - x0^2).
+export function sampleCreutzX0(alpha: number, rng: () => number): number {
+  if (alpha < 1e-6) return randomSU2(rng)[0]; // uniform on S^3
   const expMin = Math.exp(-2 * alpha);
-  for (let tries = 0; tries < 64; tries++) {
-    const r = expMin + rng() * (1 - expMin);
-    const x0 = 1 + Math.log(Math.max(1e-15, r)) / alpha;
-    if (x0 >= -1 && x0 <= 1) {
-      if (rng() * rng() <= 1 - x0 * x0) return x0;
-    }
+  for (;;) {
+    const x0 = 1 + Math.log(expMin + rng() * (1 - expMin)) / alpha;
+    const u = rng();
+    if (u * u <= 1 - x0 * x0) return x0;
   }
-  return 0;
+}
+
+/** I_2(x) / I_1(x), the exact plaquette of two-dimensional SU(2) gauge theory in infinite volume. */
+export function besselRatio(x: number): number {
+  if (x === 0) return 0;
+  // I_{n+1}/I_n = 1 / (2(n+1)/x + I_{n+2}/I_{n+1}), evaluated downwards
+  let r = 0;
+  for (let n = 60 + Math.ceil(x); n >= 1; n--) r = 1 / ((2 * (n + 1)) / x + r);
+  return r;
 }
 
 class SU2Lattice {
@@ -276,17 +279,28 @@ class SU2Lattice {
   }
 }
 
-function jackknifeMeanErr(samples: number[]): { mean: number; err: number } {
+/** Jackknife mean and error of any statistic of the measurements (one sweep apart, autocorrelation not removed). */
+function jackknife<T>(samples: T[], stat: (s: T[]) => number): { mean: number; err: number } {
   const n = samples.length;
-  if (n <= 1) return { mean: samples[0] ?? 0, err: 0 };
-  const sum = samples.reduce((a, b) => a + b, 0);
-  const mean = sum / n;
-  let sq = 0;
-  for (let i = 0; i < n; i++) {
-    const jk = (sum - samples[i]) / (n - 1);
-    sq += (jk - mean) ** 2;
-  }
-  return { mean, err: Math.sqrt(((n - 1) / n) * sq) };
+  const mean = stat(samples);
+  if (n <= 1) return { mean, err: NaN };
+  const parts = samples.map((_, i) => stat(samples.filter((__, j) => j !== i)));
+  const centre = parts.reduce((a, b) => a + b, 0) / n;
+  return { mean, err: Math.sqrt(((n - 1) / n) * parts.reduce((a, p) => a + (p - centre) ** 2, 0)) };
+}
+
+const average = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+
+/** Connected correlator C(tau) of time-slice averages, over all start times. */
+function correlator(profiles: number[][], tau: number): number {
+  const mean = average(profiles.flat());
+  return average(profiles.map((p) => average(p.map((v, t) => (v - mean) * (p[(t + tau) % p.length] - mean)))));
+}
+
+/** "value ± error", or a plain statement when the error is as large as the value. */
+function resolved(v: { mean: number; err: number }): string {
+  if (!Number.isFinite(v.mean) || !Number.isFinite(v.err)) return 'not resolved';
+  return `${v.mean.toFixed(3)} ± ${v.err.toFixed(3)}${v.err > Math.abs(v.mean) / 2 ? ' (noise)' : ''}`;
 }
 
 export function runYangMillsGap(params: YangMillsParams, onProgress?: ProgressCallback): LabResult {
@@ -303,9 +317,8 @@ export function runYangMillsGap(params: YangMillsParams, onProgress?: ProgressCa
 
   // Reference measurements at mid-coupling (e.g., beta ~ 2.0) for Wilson loops & mass-gap correlator
   const refIdx = Math.floor(steps * 0.55);
-  let w11 = 0, w12 = 0, w22 = 0;
-  const corrSum = new Array<number>(Math.floor(L / 2) + 1).fill(0);
-  let corrCount = 0;
+  const loops: [number, number, number][] = [];
+  const profiles: number[][] = [];
   let refBeta = params.betaMin;
 
   for (let bi = 0; bi < steps; bi++) {
@@ -313,42 +326,22 @@ export function runYangMillsGap(params: YangMillsParams, onProgress?: ProgressCa
     for (let s = 0; s < params.thermSweeps; s++) lat.heatBathSweep(beta, rng);
 
     const pSamples: number[] = [];
-    const profiles: number[][] = [];
     for (let m = 0; m < params.measSweeps; m++) {
       lat.heatBathSweep(beta, rng);
       pSamples.push(lat.averagePlaquette());
       if (bi === refIdx) {
-        w11 += lat.wilsonLoop(1, 1);
-        w12 += lat.wilsonLoop(1, 2);
-        w22 += lat.wilsonLoop(2, 2);
+        loops.push([lat.wilsonLoop(1, 1), lat.wilsonLoop(1, 2), lat.wilsonLoop(2, 2)]);
         profiles.push(lat.timeSlicePlaquetteProfile());
       }
     }
 
-    if (bi === refIdx) {
-      refBeta = beta;
-      w11 /= params.measSweeps;
-      w12 /= params.measSweeps;
-      w22 /= params.measSweeps;
-      // Compute connected time-slice correlator C(tau) = <O(t) O(t+tau)> - <O>^2
-      const flatMean = profiles.flat().reduce((a, b) => a + b, 0) / (profiles.length * L);
-      for (const prof of profiles) {
-        for (let tau = 0; tau < corrSum.length; tau++) {
-          let sTau = 0;
-          for (let t = 0; t < L; t++) {
-            sTau += (prof[t] - flatMean) * (prof[(t + tau) % L] - flatMean);
-          }
-          corrSum[tau] += sTau / L;
-        }
-        corrCount++;
-      }
-    }
+    if (bi === refIdx) refBeta = beta;
 
-    const { mean, err } = jackknifeMeanErr(pSamples);
+    const { mean, err } = jackknife(pSamples, average);
     plaqPts.push({ x: beta, y: mean, yErr: err });
-    // Strong coupling: <P> ~ beta/4 (d>=3) or I2(beta)/I1(beta) ~ beta/4
-    strongPts.push({ x: beta, y: Math.min(1, beta / 4) });
-    // Weak coupling 1-loop: <P> ~ 1 - 3/(4 * beta) in d=4, 1 - 3/(2*dim*beta) general
+    // Single-plaquette value I2/I1 = beta/4 - ...: exact in d = 2, leading strong coupling in d = 3, 4
+    strongPts.push({ x: beta, y: besselRatio(beta) });
+    // Weak coupling, lowest order: <P> ~ 1 - 3/(d * beta)
     weakPts.push({ x: beta, y: Math.max(0, 1 - 3 / (dim * beta)) });
     onProgress?.((bi + 1) / steps, `β = ${beta.toFixed(2)}: ⟨P⟩ = ${mean.toFixed(4)}`);
   }
@@ -356,32 +349,32 @@ export function runYangMillsGap(params: YangMillsParams, onProgress?: ProgressCa
   const unitErr = lat.maxUnitarityError();
   const gaugeErr = lat.gaugeInvarianceError(rng);
 
-  // Creutz ratio chi(2,2) = -ln( W(2,2) * W(1,1) / W(1,2)^2 ) => string tension sigma
-  const creutzRatio =
-    w22 > 1e-6 && w11 > 1e-6 && w12 > 1e-6 ? -Math.log((w22 * w11) / (w12 * w12)) : 0;
+  const w = [0, 1, 2].map((i) => jackknife(loops, (s) => average(s.map((l) => l[i]))));
+  // Creutz ratio chi(2,2) = -ln( W(2,2) * W(1,1) / W(1,2)^2 )
+  const creutz = jackknife(loops, (s) => {
+    const [a, b, c] = [0, 1, 2].map((i) => average(s.map((l) => l[i])));
+    return -Math.log((c * a) / (b * b));
+  });
 
-  const corrPts = corrSum.map((v, tau) => ({
-    x: tau,
-    y: Math.max(1e-6, Math.abs(v / Math.max(1, corrCount))),
-  }));
-  const c0 = corrPts[0]?.y ?? 1e-6;
-  const c1 = corrPts[1]?.y ?? 1e-6;
-  const mEff = c0 > c1 && c1 > 1e-6 ? Math.log(c0 / c1) : 0;
+  const corr = Array.from({ length: Math.floor(L / 2) + 1 }, (_, tau) => ({ x: tau, ...jackknife(profiles, (s) => correlator(s, tau)) }));
+  // The logarithmic chart can only show positive values.
+  const corrPts = corr.filter((c) => c.mean > 0).map((c) => ({ x: c.x, y: c.mean, yErr: Math.min(c.err, 0.9 * c.mean) }));
+  const mEff = jackknife(profiles, (s) => Math.log(correlator(s, 0) / correlator(s, 1)));
 
-  // Check strong coupling agreement at lowest beta <= 1.0
-  const lowBetaPt = plaqPts[0];
-  const strongRelErr = lowBetaPt.x <= 1.0 ? Math.abs(lowBetaPt.y - lowBetaPt.x / 4) : 0;
+  // Compare with I2/I1 where it must hold: everywhere in d = 2, at beta <= 1 in d = 3 and 4
+  const checked = plaqPts.filter((p) => dim === 2 || p.x <= 1);
+  const worst = checked.reduce((m, p) => Math.max(m, Math.abs(p.y - besselRatio(p.x)) - 5 * p.yErr), 0);
 
   return {
     labId: 'YangMillsGap',
     summary: {
       'Lattice': `SU(2) on ${L}^${dim} (${lat.nSites} sites)`,
       'Ref Coupling β': refBeta.toFixed(2),
-      '⟨W(1,1)⟩': w11.toFixed(4),
-      '⟨W(1,2)⟩': w12.toFixed(4),
-      '⟨W(2,2)⟩': w22.toFixed(4),
-      'Creutz String Tension χ(2,2)': creutzRatio.toFixed(3),
-      'Effective Mass m_eff(0→1)': mEff.toFixed(3),
+      '⟨W(1,1)⟩': `${w[0].mean.toFixed(4)} ± ${w[0].err.toFixed(4)}`,
+      '⟨W(1,2)⟩': `${w[1].mean.toFixed(4)} ± ${w[1].err.toFixed(4)}`,
+      '⟨W(2,2)⟩': `${w[2].mean.toFixed(4)} ± ${w[2].err.toFixed(4)}`,
+      'Creutz Ratio χ(2,2)': resolved(creutz),
+      'Effective Mass m_eff(0→1)': resolved(mEff),
     },
     invariants: [
       {
@@ -396,12 +389,14 @@ export function runYangMillsGap(params: YangMillsParams, onProgress?: ProgressCa
         target: '< 1e-12',
         passed: gaugeErr < 1e-12,
       },
-      {
-        name: 'Strong-Coupling ⟨P⟩ ≈ β/4 Check',
-        value: `|Δ| = ${strongRelErr.toFixed(3)}`,
-        target: '< 0.08',
-        passed: strongRelErr < 0.08,
-      },
+      ...(checked.length > 0
+        ? [{
+            name: dim === 2 ? 'Exact d = 2 Plaquette I₂(β)/I₁(β)' : 'Strong Coupling ⟨P⟩ ≈ I₂(β)/I₁(β), β ≤ 1',
+            value: `excess over 5σ: ${worst.toFixed(4)}`,
+            target: '< 0.02',
+            passed: worst < 0.02,
+          }]
+        : []),
     ],
     charts: [
       {
@@ -411,22 +406,23 @@ export function runYangMillsGap(params: YangMillsParams, onProgress?: ProgressCa
         yLabel: 'Average Plaquette ⟨P⟩',
         series: [
           { name: 'Heat-Bath ⟨P⟩', color: '#38bdf8', mode: 'line', points: plaqPts },
-          { name: 'Strong-Coupling β/4', color: '#facc15', mode: 'dashed', points: strongPts },
+          { name: dim === 2 ? 'Exact I₂(β)/I₁(β)' : 'Strong Coupling I₂(β)/I₁(β)', color: '#facc15', mode: 'dashed', points: strongPts },
           { name: `Weak-Coupling 1 − 3/(${dim}β)`, color: '#4ade80', mode: 'dashed', points: weakPts },
         ],
       },
       {
         id: 'wilson-corr',
-        title: `Zero-Momentum Plaquette Correlator |C(τ)| at β = ${refBeta.toFixed(2)}`,
+        title: `Plaquette Correlator C(τ), Positive Values, at β = ${refBeta.toFixed(2)}`,
         xLabel: 'Euclidean Time Separation τ',
-        yLabel: '|C(τ)|',
+        yLabel: 'C(τ)',
         yLog: true,
-        series: [{ name: '|C(τ)|', color: '#ec4899', mode: 'line', points: corrPts }],
+        series: [{ name: 'C(τ)', color: '#ec4899', mode: 'line', points: corrPts }],
       },
     ],
     notes: [
       'Uses exact unit-quaternion SU(2) links with Creutz heat-bath sweeps under the Wilson plaquette action.',
-      'Positive Creutz ratio χ(2,2) > 0 signals area-law confinement W(R,T) ~ exp(-σRT) and a non-vanishing mass gap.',
+      'χ(R,T) tends to the string tension for large loops. χ(2,2) on this small lattice still contains short-distance effects, so it is no proof of confinement or of a mass gap.',
+      'Errors are jackknife errors of consecutive sweeps; autocorrelation makes the true errors larger. The correlator uses plaquettes of one plane and few measurements, and its mass is usually lost in noise.',
     ],
     elapsedMs: performance.now() - t0,
   };

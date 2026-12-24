@@ -21,7 +21,7 @@ export const DEFAULT_VORTEX_PARAMS: VortexParams = {
 };
 
 // Exact 1D DFT/FFT supporting powers of 2 (radix-2) and general N (e.g. 24 = 3*8 via radix-3+8 or Bluestein).
-function fft1d(re: Float64Array, im: Float64Array, n: number, inverse: boolean): void {
+export function fft1d(re: Float64Array, im: Float64Array, n: number, inverse: boolean): void {
   if ((n & (n - 1)) === 0) {
     // Radix-2 Cooley-Tukey
     for (let i = 1, j = 0; i < n; i++) {
@@ -347,7 +347,7 @@ function initVorticityField(n: number, preset: VortexPreset, amp: number): Spect
           u.yr[idx] = amp * (xc * Math.exp(-r1 / s2) - xc * Math.exp(-r2 / s2));
           u.zr[idx] = 0.25 * amp * Math.sin(z) * (Math.exp(-r1 / s2) + Math.exp(-r2 / s2));
         } else {
-          // Perturbed 3D ABC / dipole vortex flow
+          // Arnold-Beltrami-Childress flow with a perturbation (made divergence-free below)
           u.xr[idx] = amp * (Math.sin(z) + Math.cos(y) + 0.25 * Math.sin(2 * x) * Math.cos(y));
           u.yr[idx] = amp * (Math.sin(x) + Math.cos(z) - 0.25 * Math.cos(x) * Math.sin(2 * y));
           u.zr[idx] = amp * (Math.sin(y) + Math.cos(x));
@@ -490,6 +490,8 @@ function measureDiagnostics(wHat: SpectralVec, n: number) {
   // Mid-plane z = N/2 vorticity magnitude slice + strain-rate alignment via centered finite differences
   const zMid = n >> 1;
   const slice: number[] = new Array(n * n);
+  const sliceU: number[] = new Array(n * n);
+  const sliceV: number[] = new Array(n * n);
   const inv2dx = n / (4 * Math.PI);
   let alignSum = 0;
   let alignCount = 0;
@@ -506,6 +508,8 @@ function measureDiagnostics(wHat: SpectralVec, n: number) {
       const wx = wPhys.xr[idx], wy = wPhys.yr[idx], wz = wPhys.zr[idx];
       const wm = Math.hypot(wx, wy, wz);
       slice[iy * n + ix] = wm;
+      sliceU[iy * n + ix] = uPhys.xr[idx];
+      sliceV[iy * n + ix] = uPhys.yr[idx];
 
       if (wm > 1e-6) {
         const ixp = zMid * n2 + iy * n + xp, ixm = zMid * n2 + iy * n + xm;
@@ -532,6 +536,8 @@ function measureDiagnostics(wHat: SpectralVec, n: number) {
     maxU,
     maxDivU,
     slice,
+    sliceU,
+    sliceV,
     meanAlign: alignCount > 0 ? alignSum / alignCount : 0,
   };
 }
@@ -567,13 +573,15 @@ export function runVortexBlowup(params: VortexParams, onProgress?: ProgressCallb
   bkm.push(0);
   aligns.push(lastDiag.meanAlign);
 
-  const maxSteps = 45;
+  const maxSteps = 4000;
+  let largestRise = 0;
   while (t < params.tEnd - 1e-9 && step < maxSteps) {
     const dtAdv = (params.cfl * dx) / Math.max(0.25, lastDiag.maxU);
     const dtDiff = nu > 1e-9 ? (0.2 * dx * dx) / nu : 0.08;
     const dt = Math.min(params.tEnd - t, Math.min(dtAdv, dtDiff, 0.06));
     const prevEnst = lastDiag.enstrophy;
     const prevPeak = lastDiag.peakVort;
+    const prevEnergy = lastDiag.energy;
 
     // RK4 step
     computeRhs(w, k1, n, nu);
@@ -610,6 +618,8 @@ export function runVortexBlowup(params: VortexParams, onProgress?: ProgressCallb
     step++;
 
     lastDiag = measureDiagnostics(w, n);
+    largestRise = Math.max(largestRise, lastDiag.energy - prevEnergy);
+    if (!Number.isFinite(lastDiag.energy)) throw new Error('The time stepping became unstable; use a smaller CFL number');
     bkmAcc += 0.5 * (prevPeak + lastDiag.peakVort) * dt;
     dissIntegral += 2 * nu * 0.5 * (prevEnst + lastDiag.enstrophy) * dt;
 
@@ -654,9 +664,9 @@ export function runVortexBlowup(params: VortexParams, onProgress?: ProgressCallb
       },
       {
         name: 'Monotone Energy (dE/dt ≤ 0)',
-        value: `${(eEnd - e0).toExponential(2)}`,
-        target: '≤ 1e-6',
-        passed: eEnd - e0 <= 1e-6,
+        value: `largest rise ${largestRise.toExponential(2)}`,
+        target: '≤ 1e-6 E₀ per step',
+        passed: largestRise <= 1e-6 * e0,
       },
     ],
     charts: [
@@ -687,12 +697,15 @@ export function runVortexBlowup(params: VortexParams, onProgress?: ProgressCallb
       nx: n,
       ny: n,
       values: lastDiag.slice,
+      u: lastDiag.sliceU,
+      v: lastDiag.sliceV,
       minVal: 0,
       maxVal: Math.max(1e-6, sliceMax),
       xLabel: 'x ∈ [0, 2π)',
       yLabel: 'y ∈ [0, 2π)',
     },
     notes: [
+      `Energy and enstrophy are averages over the box. At ${n}³ only waves up to |k| = ${Math.ceil(n / 3) - 1} are kept, so fine structures are not resolved and no conclusion on blow-up is possible.`,
       '3D Fourier pseudo-spectral vorticity solver on [0,2π)³ using exact mixed-radix FFT, 2/3 dealiasing, Leray projection, and RK4 adaptive CFL stepping.',
       'Beale–Kato–Majda (1984): a smooth 3D Euler/Navier–Stokes solution blows up at T* iff ∫₀^{T*} ||ω(t)||_∞ dt = ∞.',
     ],

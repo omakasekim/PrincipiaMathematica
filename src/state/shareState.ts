@@ -104,6 +104,11 @@ export interface ShareState {
 
 const isEqId = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= ATLAS_SIZE;
 
+/** The value for `?state=`; characters outside ASCII are escaped, because btoa cannot encode them. */
+export function encodeShareState(state: ShareState): string {
+  return btoa(JSON.stringify(state).replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`));
+}
+
 /** Decodes a `?state=` value. Malformed input yields `{}`; unknown fields and out-of-range values are dropped. */
 export function parseShareState(encoded: string | null): ShareState {
   if (!encoded || encoded.length > 8192) return {};

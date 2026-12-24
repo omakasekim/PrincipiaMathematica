@@ -36,50 +36,13 @@ function polyMul(a: number[], b: number[], maxDeg: number): number[] {
   return out;
 }
 
-// Compute exact Hodge numbers h^{p,q} of a smooth complete intersection X = X_{d_1,...,d_r} in CP^{n+r}
-// using the Hirzebruch generating function for chi_y(X):
-// sum_{p,q} (-1)^q h^{p,q}_{prim} y^p z^{p+q} = ... via exact Hirzebruch-Riemann-Roch formula:
-// Coefficient of t^{n+r} in (1/(1-t)(1+yt)) * prod_i ((1+yt)^{d_i} - (1-t)^{d_i}) / ((1+yt)^{d_i} + y(1-t)^{d_i})
-// Better & 100% exact: bivariate generating function in (y, t) where H(y, t) = sum_{n >= 0} chi_y(X_n) t^n:
-// By Hirzebruch (1956), for complete intersection of degrees d_1,...,d_r in CP^{n+r}:
-//   chi_y(X) = [x^{n+r}] (1 + y) * (1 / (1 - (1+y)x)) ... wait, let's use the cleanest exact identity!
-// Exact Hirzebruch generating function:
-//   sum_{p=0}^n (-1)^p chi^p(X) y^p = [z^{n+r}] (1/(1-z) * (1/(1+yz))) * prod_{i=1}^r ((1+yz)^{d_i} - (1-z)^{d_i}) / ((1+yz)^{d_i} + y(1-z)^{d_i}) ...
-// Even simpler and algebraically transparent:
-// Let A(d) = ((1 + y*z)^d - (1 - z)^d) / ((1 + y*z)^d + y*(1 - z)^d) * (1 + y) ...
-// Let's use the exact Griffiths residue / Hirzebruch formula in power series of z up to z^{n+r}:
-//   chi_y(X) = sum_{p=0}^n chi^p(X) y^p, where chi^p = sum_{q=0}^n (-1)^q h^{p,q}.
-// Because of Lefschetz hyperplane theorem, for p + q != n:
-//   h^{p,q}(X) = delta_{p,q} (1 if p == q else 0).
-// And for p + q = n, we have:
-//   chi^p(X) = (-1)^p (if 2p != n then 1 else 0) + (-1)^{n-p} h^{p, n-p}(X)  [actually for p=q=n/2, only h^{p,p} contributes].
-// Therefore h^{p, n-p}(X) is UNIQUELY determined by chi^p(X):
-//   If 2p != n: h^{p, n-p} = (-1)^{n-p} * (chi^p(X) - (-1)^p)
-//   If 2p == n: h^{p, p}   = (-1)^p * chi^p(X).
-// And Hirzebruch's exact generating function for chi_y(X_{d_1,...,d_r} in CP^N) is:
-//   sum_{N >= r} chi_y(X in CP^N) t^{N+1} = (1 / ((1 - t)(1 + y*t))) * prod_{i=1}^r ( ((1+y*t)^{d_i} - (1-t)^{d_i}) / ((1+y*t)^{d_i} + y*(1-t)^{d_i}) )
-// Let's verify this famous Hirzebruch formula on examples:
-// - r=0 (CP^N): 1/((1-t)(1+yt)) = sum_N (sum_{p=0}^N (-y)^p) t^N => chi_y(CP^N) = 1 - y + y^2 - ... + (-y)^N => h^{p,p}=1! Exact!
-// - r=1, d=3, N=2 (Cubic elliptic curve, n=1):
-//   ((1+yt)^3 - (1-t)^3) / ((1+yt)^3 + y(1-t)^3)
-//   Numerator = t(1+y)[3 + 3(y-1)t + (y^2-y+1)t^2]
-//   Denominator = (1+y) + 3y(1-1)... wait: at t=0, denom = 1+y! Factoring (1+y) cancels cleanly!
-//   Let's check N=2 (coeff of t^3): chi_y = 1 - y => chi^0 = 1, chi^1 = -1 => h^{0,1} = (-1)^1(1 - 1) = 0?? Wait: for elliptic curve,
-//   h^{0,0}=1, h^{0,1}=1 => chi^0 = 1 - 1 = 0, chi^1 = 1 - 1 = 0!
-//   Let's check the coeff of t^2 in 1/((1-t)(1+yt)) * [((1+yt)^3-(1-t)^3)/((1+yt)^3+y(1-t)^3)]:
-//   At d=3: num/(1+y) = 3t + 3(y-1)t^2 + (y^2-y+1)t^3.
-//   denom/(1+y) = 1 + 0*t + 3y*t^2 + y(y-1)*t^3.
-//   So ratio = 3t + 3(y-1)t^2 + (y^2 - 10y + 1)t^3 + ...
-//   Multiply by 1/((1-t)(1+yt)) = 1 + (1-y)t + (1-y+y^2)t^2 + ...:
-//   Coeff of t^1 (N=0): 3 (3 points!)
-//   Coeff of t^2 (N=1): 3(1-y) + 3(y-1) = 0 => chi_y = 0 => h^{0,1} = 1, h^{1,0} = 1! EXACT!!
-//   Coeff of t^3 (N=2, cubic surface in CP^3, n=2):
-//   3(1-y+y^2) + 3(y-1)(1-y) + (y^2-10y+1) = 3-3y+3y^2 - 3(1-2y+y^2) + y^2-10y+1 = 1 - 7y + y^2!
-//   Check cubic surface (blowup of CP^2 at 6 points): h^{0,0}=1, h^{1,1}=7, h^{2,2}=1 => chi^0=1, chi^1=-7, chi^2=1 => chi_y = 1 - 7y + y^2!!
-//   EXACT TO THE LAST SIGN! (Notice the exponent is t^{N} = t^{n+r}, not t^{N+1}!)
-//   Wait: N=2 (cubic curve in CP^2) gave coeff of t^2 = 0! And N=3 (cubic surface in CP^3) gave coeff of t^3 = 1 - 7y + y^2!
-//   Let's double check Quartic K3 (d=4, N=3, n=2):
-//   Let's implement bivariate polynomial arithmetic in (t, y) cleanly and test K3 (h^{2,0}=1, h^{1,1}=20) and Quintic CY3 (d=5, N=4, n=3: h^{3,0}=1, h^{2,1}=101)!
+// Hodge numbers of a smooth complete intersection X of degrees d_1, ..., d_r in CP^{n+r}.
+//
+// Hirzebruch's generating function gives chi_y(X) = sum_p chi^p y^p with chi^p = sum_q (-1)^q h^{p,q}:
+//   chi_y(X) = [t^{n+r}] 1/((1-t)(1+yt)) * prod_i ((1+yt)^{d_i} - (1-t)^{d_i}) / ((1+yt)^{d_i} + y(1-t)^{d_i}).
+// By the Lefschetz hyperplane theorem h^{p,q} = delta_{pq} for p + q != n, so chi^p fixes h^{p,n-p}:
+//   2p != n: h^{p,n-p} = (-1)^{n-p} (chi^p - (-1)^p),    2p = n: h^{p,p} = (-1)^p chi^p.
+// Example: the cubic surface has chi_y = 1 - 7y + y^2, so h^{1,1} = 7 (CP^2 blown up in 6 points).
 
 // Bivariate polynomial P(t, y) represented as array of t-coefficients, each an array of y-coefficients.
 function bivarMul(A: number[][], B: number[][], maxT: number, maxY: number): number[][] {
@@ -186,6 +149,17 @@ export function hodgeCompleteIntersection(dim: number, degrees: number[]): numbe
     }
   }
   return h;
+}
+
+/** Euler number from the total Chern class: d_1...d_r times the h^n coefficient of (1+h)^{n+r+1} / prod(1 + d_i h). */
+export function eulerFromChern(dim: number, degrees: number[]): number {
+  let c = Array.from({ length: dim + 1 }, (_, i) => binom(dim + degrees.length + 1, i));
+  for (const d of degrees) {
+    const next: number[] = [];
+    for (let i = 0; i <= dim; i++) next[i] = c[i] - (i > 0 ? d * next[i - 1] : 0);
+    c = next;
+  }
+  return degrees.reduce((a, d) => a * d, c[dim]);
 }
 
 export function kunnethProduct(h1: number[][], h2: number[][]): number[][] {
@@ -295,15 +269,17 @@ export function runHodgeCycles(params: HodgeParams, onProgress?: ProgressCallbac
 
   let h: number[][];
   let varietyLabel: string;
+  let chernEuler: number;
   let fermatInfo: HodgeDiamondData['fermatInfo'];
 
   if (params.mode === 'hypersurface') {
     const dim = Math.max(1, Math.min(4, params.dim));
     const d = Math.max(1, Math.min(10, params.degree));
     h = hodgeCompleteIntersection(dim, [d]);
+    chernEuler = eulerFromChern(dim, [d]);
     varietyLabel = `Smooth hypersurface X_${d} ⊂ ℂℙ^${dim + 1} (dim = ${dim})`;
     const fa = fermatHodgeAnalysis(dim, d);
-    const periodVal = d >= 3 ? integrateFermatPeriod(d, 0, d - 1) : 1;
+    const periodVal = integrateFermatPeriod(d, 0, d - 1);
     fermatInfo = {
       degree: d,
       ambientDim: dim + 1,
@@ -312,19 +288,21 @@ export function runHodgeCycles(params: HodgeParams, onProgress?: ProgressCallbac
       periodIntegral: { re: periodVal, im: 0, label: `∫₀¹ dx / (1 − x^${d})^(${d - 1}/${d})` },
     };
   } else if (params.mode === 'complete-intersection') {
-    const degs = params.ciDegrees
-      .split(',')
-      .map((s) => parseInt(s.trim(), 10))
-      .filter((x) => Number.isFinite(x) && x >= 2 && x <= 8);
-    const validDegs = degs.length ? degs : [2, 3];
+    const parts = params.ciDegrees.split(',').map((s) => s.trim());
+    if (parts.length > 6 || !parts.every((s) => /^[1-8]$/.test(s))) {
+      throw new Error('Give one to six degrees from 1 to 8, separated by commas, for example 2,3');
+    }
+    const validDegs = parts.map(Number);
     const dim = Math.max(1, Math.min(4, params.dim));
     h = hodgeCompleteIntersection(dim, validDegs);
+    chernEuler = eulerFromChern(dim, validDegs);
     varietyLabel = `Complete intersection X_{(${validDegs.join(',')})} ⊂ ℂℙ^${dim + validDegs.length}`;
   } else {
-    const h1 = hodgeCompleteIntersection(Math.max(1, Math.min(2, params.prodDim1)), [Math.max(2, Math.min(6, params.prodD1))]);
-    const h2 = hodgeCompleteIntersection(Math.max(1, Math.min(2, params.prodDim2)), [Math.max(2, Math.min(6, params.prodD2))]);
-    h = kunnethProduct(h1, h2);
-    varietyLabel = `Künneth product X_${params.prodD1}^(${params.prodDim1}) × X_${params.prodD2}^(${params.prodDim2})`;
+    const n1 = Math.max(1, Math.min(2, params.prodDim1)), n2 = Math.max(1, Math.min(2, params.prodDim2));
+    const d1 = Math.max(2, Math.min(6, params.prodD1)), d2 = Math.max(2, Math.min(6, params.prodD2));
+    h = kunnethProduct(hodgeCompleteIntersection(n1, [d1]), hodgeCompleteIntersection(n2, [d2]));
+    chernEuler = eulerFromChern(n1, [d1]) * eulerFromChern(n2, [d2]);
+    varietyLabel = `Künneth product X_${d1}^(${n1}) × X_${d2}^(${n2})`;
   }
 
   const dim = h.length - 1;
@@ -361,7 +339,7 @@ export function runHodgeCycles(params: HodgeParams, onProgress?: ProgressCallbac
       ...(fermatInfo && fermatInfo.totalHodgeTuples > 0
         ? {
             'Fermat Primitive Hodge Tuples': fermatInfo.totalHodgeTuples,
-            'Linear Subspace Span': fermatInfo.linearCycleRank,
+            '… of These from Linear Subspaces': fermatInfo.linearCycleRank,
           }
         : {}),
     },
@@ -377,6 +355,12 @@ export function runHodgeCycles(params: HodgeParams, onProgress?: ProgressCallbac
         value: serreOk ? 'Exact' : 'Failed',
         target: 'Exact',
         passed: serreOk,
+      },
+      {
+        name: 'Euler Number = Chern Class Formula',
+        value: `${euler} = ${chernEuler}`,
+        target: 'equal',
+        passed: euler === chernEuler,
       },
       {
         name: 'Poincaré Duality b_k = b_{2n-k}',
@@ -405,7 +389,7 @@ export function runHodgeCycles(params: HodgeParams, onProgress?: ProgressCallbac
     notes: [
       'Hodge numbers computed via Hirzebruch χ_y-genus generating-function power series and Lefschetz hyperplane theorem (with Künneth product formula for products).',
       fermatInfo?.periodIntegral
-        ? `Fermat curve period ${fermatInfo.periodIntegral.label} ≈ ${fermatInfo.periodIntegral.re.toFixed(10)} (16-point Gauss–Legendre quadrature).`
+        ? `Period integral ${fermatInfo.periodIntegral.label} ≈ ${fermatInfo.periodIntegral.re.toFixed(10)} (tanh–sinh quadrature).`
         : 'Every non-trivial algebraic cycle of codimension k defines a rational Hodge class in H^{k,k}(X, ℂ) ∩ H^{2k}(X, ℚ).',
     ],
     elapsedMs: performance.now() - t0,

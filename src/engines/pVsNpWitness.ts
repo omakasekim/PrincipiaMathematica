@@ -34,6 +34,8 @@ function mulberry32(seed: number): () => number {
 
 // Literal encoding: var v in [0, n-1], pos = 2*v, neg = 2*v + 1, neg(l) = l ^ 1
 export interface CdclResult {
+  /** 'unknown' when the conflict limit was reached before an answer. */
+  status: 'sat' | 'unsat' | 'unknown';
   sat: boolean;
   model: boolean[] | null;
   decisions: number;
@@ -55,7 +57,7 @@ export function verifySatModel(clauses: number[][], model: boolean[]): boolean {
 }
 
 // Full CDCL SAT solver: 2-watched literals, 1-UIP conflict analysis, VSIDS activity, geometric restarts
-export function solveCdcl(numVars: number, inputClauses: number[][], maxConflicts = 20000): CdclResult {
+export function solveCdcl(numVars: number, inputClauses: number[][], maxConflicts = 20000, firstRestart = 64): CdclResult {
   const clauses: number[][] = [];
   const watches: number[][] = Array.from({ length: 2 * numVars }, () => []);
   const val = new Int8Array(numVars); // 0 = unassigned, 1 = true, -1 = false
@@ -101,10 +103,10 @@ export function solveCdcl(numVars: number, inputClauses: number[][], maxConflict
     }
     if (taut) continue;
     const c = Array.from(seen);
-    if (c.length === 0) return { sat: false, model: null, decisions: 0, conflicts: 1, learnedClauses: 0 };
+    if (c.length === 0) return { status: 'unsat', sat: false, model: null, decisions: 0, conflicts: 0, learnedClauses: 0 };
     if (c.length === 1) {
       const lv = litVal(c[0]);
-      if (lv === -1) return { sat: false, model: null, decisions: 0, conflicts: 1, learnedClauses: 0 };
+      if (lv === -1) return { status: 'unsat', sat: false, model: null, decisions: 0, conflicts: 0, learnedClauses: 0 };
       if (lv === 0) assign(c[0], -1);
       continue;
     }
@@ -162,7 +164,8 @@ export function solveCdcl(numVars: number, inputClauses: number[][], maxConflict
         reason[v] = -1;
       }
     }
-    qHead = trail.length;
+    // Literals that were assigned but not yet propagated stay in the queue.
+    qHead = Math.min(qHead, trail.length);
   };
 
   const analyze = (conflCid: number): { learned: number[]; btLevel: number } => {
@@ -218,7 +221,7 @@ export function solveCdcl(numVars: number, inputClauses: number[][], maxConflict
   let decisions = 0;
   let conflicts = 0;
   let learnedClauses = 0;
-  let restartLimit = 64;
+  let restartLimit = firstRestart;
   let conflictsSinceRestart = 0;
 
   while (true) {
@@ -227,7 +230,7 @@ export function solveCdcl(numVars: number, inputClauses: number[][], maxConflict
       conflicts++;
       conflictsSinceRestart++;
       if (trailLim.length === 0 || conflicts > maxConflicts) {
-        return { sat: false, model: null, decisions, conflicts, learnedClauses };
+        return { status: trailLim.length === 0 ? 'unsat' : 'unknown', sat: false, model: null, decisions, conflicts, learnedClauses };
       }
       const { learned, btLevel } = analyze(confl);
       backtrack(btLevel);
@@ -241,7 +244,7 @@ export function solveCdcl(numVars: number, inputClauses: number[][], maxConflict
       if (conflictsSinceRestart >= restartLimit) {
         backtrack(0);
         conflictsSinceRestart = 0;
-        restartLimit = Math.floor(restartLimit * 1.4);
+        restartLimit = Math.ceil(restartLimit * 1.4);
       }
     } else {
       // Pick unassigned variable with highest VSIDS activity
@@ -255,7 +258,7 @@ export function solveCdcl(numVars: number, inputClauses: number[][], maxConflict
       }
       if (bestVar === -1) {
         const model = Array.from({ length: numVars }, (_, v) => val[v] === 1);
-        return { sat: true, model, decisions, conflicts, learnedClauses };
+        return { status: 'sat', sat: true, model, decisions, conflicts, learnedClauses };
       }
       decisions++;
       trailLim.push(trail.length);
@@ -265,7 +268,7 @@ export function solveCdcl(numVars: number, inputClauses: number[][], maxConflict
 }
 
 // Exact GF(2) Gaussian elimination for random k-XOR-SAT
-export function solveXorSat(numVars: number, rows: { vars: number[]; rhs: number }[]): { sat: boolean; model: boolean[] | null; rank: number } {
+export function solveXorSat(numVars: number, rows: { vars: number[]; rhs: number }[]): { sat: boolean; model: boolean[] | null; rank: number; frozen: number } {
   const m = rows.length;
   const mat: Uint8Array[] = rows.map((r) => {
     const row = new Uint8Array(numVars + 1);
@@ -293,13 +296,15 @@ export function solveXorSat(numVars: number, rows: { vars: number[]; rhs: number
   }
 
   for (let r = pivotRow; r < m; r++) {
-    if (mat[r][numVars] === 1) return { sat: false, model: null, rank: pivotRow };
+    if (mat[r][numVars] === 1) return { sat: false, model: null, rank: pivotRow, frozen: 0 };
   }
   const model = new Array<boolean>(numVars).fill(false);
   for (let i = 0; i < pivotCols.length; i++) {
     model[pivotCols[i]] = mat[i][numVars] === 1;
   }
-  return { sat: true, model, rank: pivotRow };
+  // A variable has the same value in all solutions if its reduced row holds no free variable.
+  const frozen = pivotCols.filter((col, i) => mat[i].every((bit, c) => c === numVars || c === col || bit === 0)).length;
+  return { sat: true, model, rank: pivotRow, frozen };
 }
 
 function generateRandomKSat(n: number, m: number, k: number, rng: () => number): number[][] {
@@ -328,17 +333,28 @@ function generateRandomXorSat(n: number, m: number, k: number, rng: () => number
   return rows;
 }
 
-// Compute exact backbone fraction on a SAT instance by probing each literal's negation via CDCL
-function computeBackboneFraction(n: number, clauses: number[][], model: boolean[]): number {
+// Backbone fraction of a satisfiable instance: solve again with each variable flipped.
+// Null when a probe reaches its conflict limit, because the fraction is then not known.
+function computeBackboneFraction(n: number, clauses: number[][], model: boolean[]): number | null {
   let frozen = 0;
   for (let v = 0; v < n; v++) {
-    const flippedLit = v * 2 + (model[v] ? 1 : 0);
-    const probe = clauses.concat([[flippedLit]]);
-    const res = solveCdcl(n, probe, 4000);
-    if (!res.sat) frozen++;
+    const { status } = solveCdcl(n, [...clauses, [v * 2 + (model[v] ? 1 : 0)]]);
+    if (status === 'unknown') return null;
+    if (status === 'unsat') frozen++;
   }
   return frozen / n;
 }
+
+/** Instances per density whose backbone is measured; each needs one more solver run per variable. */
+const BACKBONE_INSTANCES = 4;
+
+const median = (sorted: number[]) => (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2;
+
+/** Satisfiability thresholds. 2-SAT and XOR-SAT are proved; 3-SAT and 4-SAT are cavity-method values. */
+export const THRESHOLD = {
+  ksat: { 2: 1.0, 3: 4.267, 4: 9.931 },
+  xorsat: { 2: 0.5, 3: 0.918, 4: 0.977 },
+} as const;
 
 export function runPvsNPWitness(params: SatParams, onProgress?: ProgressCallback): LabResult {
   const t0 = performance.now();
@@ -355,29 +371,33 @@ export function runPvsNPWitness(params: SatParams, onProgress?: ProgressCallback
 
   let verifiedCount = 0;
   let totalSat = 0;
+  let unknown = 0;
   let peakHardnessAlpha = params.alphaMin;
   let peakConflicts = -1;
 
   for (let s = 0; s < steps; s++) {
-    const alpha = params.alphaMin + (s / (steps - 1)) * (params.alphaMax - params.alphaMin);
-    const m = Math.max(1, Math.round(alpha * n));
+    const wanted = params.alphaMin + (s / (steps - 1)) * (params.alphaMax - params.alphaMin);
+    const m = Math.max(1, Math.round(wanted * n));
+    const alpha = m / n; // the density of the formulas really drawn
     let satWins = 0;
     const confs: number[] = [];
     let bbSum = 0;
     let bbCount = 0;
+    let undecided = 0;
 
     for (let tr = 0; tr < trials; tr++) {
       if (params.mode === 'ksat') {
         const clauses = generateRandomKSat(n, m, k, rng);
         const res = solveCdcl(n, clauses);
         confs.push(res.conflicts);
+        if (res.status === 'unknown') { unknown++; undecided++; }
         if (res.sat && res.model) {
           satWins++;
           totalSat++;
           if (verifySatModel(clauses, res.model)) verifiedCount++;
-          if (tr === 0 && n <= 36) {
-            bbSum += computeBackboneFraction(n, clauses, res.model);
-            bbCount++;
+          if (bbCount < BACKBONE_INSTANCES) {
+            const share = computeBackboneFraction(n, clauses, res.model);
+            if (share !== null) { bbSum += share; bbCount++; }
           }
         }
       } else {
@@ -394,20 +414,18 @@ export function runPvsNPWitness(params: SatParams, onProgress?: ProgressCallback
             return parity === r.rhs;
           });
           if (ok) verifiedCount++;
-          if (tr === 0) {
-            bbSum += res.rank / n;
-            bbCount++;
-          }
+          bbSum += res.frozen / n;
+          bbCount++;
         }
       }
     }
 
     confs.sort((a, b) => a - b);
-    const med = confs[Math.floor(confs.length * 0.5)];
-    const p90 = confs[Math.min(confs.length - 1, Math.floor(confs.length * 0.9))];
+    const med = median(confs);
+    const p90 = confs[Math.ceil(confs.length * 0.9) - 1];
     if (med > peakConflicts) { peakConflicts = med; peakHardnessAlpha = alpha; }
 
-    satProbPts.push({ x: alpha, y: satWins / trials });
+    if (undecided < trials) satProbPts.push({ x: alpha, y: satWins / (trials - undecided) });
     medianConfPts.push({ x: alpha, y: med });
     p90ConfPts.push({ x: alpha, y: p90 });
     if (bbCount > 0) backbonePts.push({ x: alpha, y: bbSum / bbCount });
@@ -415,7 +433,9 @@ export function runPvsNPWitness(params: SatParams, onProgress?: ProgressCallback
     onProgress?.((s + 1) / steps, `α = ${alpha.toFixed(2)} (${satWins}/${trials} SAT)`);
   }
 
-  const knownThreshold = params.mode === 'xorsat' ? (k === 3 ? 0.918 : 1.0) : k === 2 ? 1.0 : k === 3 ? 4.267 : 9.93;
+  const knownThreshold = THRESHOLD[params.mode][k];
+  const isKsat = params.mode === 'ksat';
+  const first = satProbPts[0], last = satProbPts[satProbPts.length - 1];
 
   return {
     labId: 'PvsNPWitness',
@@ -423,22 +443,23 @@ export function runPvsNPWitness(params: SatParams, onProgress?: ProgressCallback
       'Ensemble': `${k}-${params.mode === 'ksat' ? 'SAT (CDCL)' : 'XOR-SAT (GF(2))'}`,
       'Variables n': n,
       'Trials / α': trials,
-      'Peak Hardness α*': peakHardnessAlpha.toFixed(2),
-      'Peak Median Metric': peakConflicts,
+      ...(isKsat
+        ? { 'Most Conflicts at α': peakHardnessAlpha.toFixed(2), 'Median Conflicts There': peakConflicts, 'Undecided (limit reached)': unknown }
+        : { 'Highest Median Rank': peakConflicts }),
       'Models Verified': `${verifiedCount} / ${totalSat}`,
     },
     invariants: [
       {
-        name: '100% SAT Certificate Soundness',
+        name: 'Every Reported Model Satisfies Its Formula',
         value: `${verifiedCount}/${totalSat}`,
-        target: '100% exact',
+        target: 'all',
         passed: verifiedCount === totalSat,
       },
       {
-        name: 'Phase Transition Monotonicity',
-        value: `P(${params.alphaMin.toFixed(1)})=${satProbPts[0].y.toFixed(2)} → P(${params.alphaMax.toFixed(1)})=${satProbPts[satProbPts.length - 1].y.toFixed(2)}`,
+        name: 'P(SAT) Falls with Density',
+        value: first ? `P(${first.x.toFixed(2)})=${first.y.toFixed(2)} → P(${last.x.toFixed(2)})=${last.y.toFixed(2)}` : 'no decided formula',
         target: 'P(start) ≥ P(end)',
-        passed: satProbPts[0].y >= satProbPts[satProbPts.length - 1].y,
+        passed: first !== undefined && first.y >= last.y,
       },
     ],
     charts: [
@@ -459,14 +480,15 @@ export function runPvsNPWitness(params: SatParams, onProgress?: ProgressCallback
       },
       {
         id: 'backbone',
-        title: 'Frozen Backbone Fraction Across α (Exact CDCL / GF(2) Probe)',
+        title: isKsat ? `Backbone Fraction of Satisfiable Formulas (up to ${BACKBONE_INSTANCES} per α)` : 'Backbone Fraction of Satisfiable Systems (exact, GF(2))',
         xLabel: 'α = m/n',
         yLabel: 'Backbone Fraction',
         series: [{ name: 'Backbone Fraction', color: '#a855f7', mode: 'line', points: backbonePts }],
       },
     ],
     notes: [
-      'Random 3-SAT undergoes a sharp satisfiability phase transition near α_c ≈ 4.267 accompanied by an exponential peak in CDCL proof complexity, whereas 3-XOR-SAT is polynomial-time solvable via Gaussian elimination over GF(2).',
+      'As n grows, random 3-SAT changes from almost surely satisfiable to unsatisfiable near α ≈ 4.267 (cavity method; proved only for large k). The search effort peaks near there. At small n the change is wide.',
+      'k-XOR-SAT is solved in polynomial time by Gaussian elimination. For k = 2 the change is gradual and ends at α = 1/2.',
       'Every returned SAT witness is independently verified against all input clauses/equations.',
     ],
     elapsedMs: performance.now() - t0,

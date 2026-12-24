@@ -44,6 +44,9 @@ export interface HeatmapSpec {
   nx: number;
   ny: number;
   values: number[];
+  /** In-plane velocity on the same grid. */
+  u: number[];
+  v: number[];
   minVal: number;
   maxVal: number;
   xLabel: string;

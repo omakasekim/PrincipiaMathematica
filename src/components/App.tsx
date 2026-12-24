@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import type { LabId, LabResult } from '../engines/types';
+import { chartsToCsv } from '../engines/exportCsv';
 import type { VortexParams } from '../engines/vortexBlowup';
 import type { ZetaParams } from '../engines/zetaZero';
 import type { GoldbachParams } from '../engines/goldbachSieves';
@@ -7,7 +8,8 @@ import type { SatParams } from '../engines/pVsNpWitness';
 import type { YangMillsParams } from '../engines/yangMillsGap';
 import type { HodgeParams } from '../engines/hodgeCycles';
 import type { WorkerResponse } from '../workers/computeWorker';
-import { DEFAULT_ALL, parseShareState, type AllParams } from '../state/shareState';
+import { THRESHOLD } from '../engines/pVsNpWitness';
+import { DEFAULT_ALL, encodeShareState, parseShareState, type AllParams } from '../state/shareState';
 import { ViewportCanvas } from './ViewportCanvas';
 import { TelemetryPanel } from './TelemetryPanel';
 import { LabVisualizer } from './LabVisualizer';
@@ -17,12 +19,27 @@ const EquationAtlas = lazy(() => import('./EquationAtlas').then((m) => ({ defaul
 
 const LAB_META: { id: LabId; title: string; subtitle: string }[] = [
   { id: 'VortexBlowup', title: '1. VortexBlowup — 3D Navier–Stokes & Euler Lab', subtitle: 'Pseudo-spectral 3D FFT vorticity stretching, energy-enstrophy balance & BKM integral' },
-  { id: 'ZetaZero', title: '2. ZetaZero — Riemann Critical-Strip & GUE Lab', subtitle: 'Riemann–Siegel Z(t), Gram points, Turing audit & Montgomery–Odlyzko spacings' },
-  { id: 'GoldbachSieves', title: '3. GoldbachSieves — Additive Primes & Circle Method', subtitle: 'Goldbach Comet r₂(n), Hardy–Littlewood S(n), major/minor arcs & Selberg parity barrier' },
+  { id: 'ZetaZero', title: '2. ZetaZero — Riemann Critical-Strip & GUE Lab', subtitle: 'Hardy Z(t), Gram points, zero count by the argument principle & Montgomery–Odlyzko spacings' },
+  { id: 'GoldbachSieves', title: '3. GoldbachSieves — Additive Primes & Circle Method', subtitle: 'Goldbach Comet r₂(n), Hardy–Littlewood S(n), major/minor arcs & the 2x/ln(x) sieve bound' },
   { id: 'PvsNPWitness', title: '4. PvsNPWitness — SAT Phase Transition & CDCL Lab', subtitle: 'Random k-SAT CDCL solver vs. GF(2) XOR-SAT Gaussian elimination & backbone probe' },
   { id: 'YangMillsGap', title: '5. YangMillsGap — Lattice SU(2) Gauge & Mass-Gap Lab', subtitle: 'Quaternion Creutz heat-bath sweeps, Wilson loops, Creutz string tension & correlators' },
   { id: 'HodgeCycles', title: '6. HodgeCycles — Hodge Diamonds, Periods & Cycles', subtitle: 'Exact Hirzebruch χ_y Hodge diamonds, Künneth products, Shioda tuples & Fermat periods' },
 ];
+
+/** Mode and clause width together with a density range around the known threshold. */
+function densityRange(mode: SatParams['mode'], k: SatParams['k']): Partial<SatParams> {
+  const t = THRESHOLD[mode][k];
+  return { mode, k, alphaMin: Math.round(t * 5) / 10, alphaMax: Math.min(12, Math.round(t * 14) / 10) };
+}
+
+function download(name: string, type: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 type WorkspaceMode = 'labs' | 'atlas';
 
@@ -30,7 +47,7 @@ export function App() {
   const [viewMode, setViewMode] = useState<WorkspaceMode>('labs');
   const [activeLab, setActiveLab] = useState<LabId>('ZetaZero');
   const [allParams, setAllParams] = useState<AllParams>(DEFAULT_ALL);
-  const [results, setResults] = useState<Partial<Record<LabId, LabResult>>>({});
+  const [results, setResults] = useState<Partial<Record<LabId, { result: LabResult; params: unknown }>>>({});
   const [selectedEqId, setSelectedEqId] = useState<number>(81);
   const [pinnedEqIds, setPinnedEqIds] = useState<number[]>([46, 76, 81, 95]);
   const [running, setRunning] = useState(false);
@@ -40,6 +57,8 @@ export function App() {
 
   const workerRef = useRef<Worker | null>(null);
   const runIdRef = useRef(0);
+  const runParamsRef = useRef<unknown>(null);
+  const busyRef = useRef(false);
 
   const spawnWorker = () => {
     workerRef.current?.terminate();
@@ -50,16 +69,21 @@ export function App() {
       if (msg.type === 'progress') {
         setProgress({ fraction: msg.fraction, status: msg.status });
       } else if (msg.type === 'result') {
-        setResults((prev) => ({ ...prev, [msg.result.labId]: msg.result }));
+        const params = runParamsRef.current;
+        setResults((prev) => ({ ...prev, [msg.result.labId]: { result: msg.result, params } }));
+        busyRef.current = false;
         setRunning(false);
         setProgress({ fraction: 1, status: `Done (${msg.result.elapsedMs.toFixed(0)} ms)` });
       } else if (msg.type === 'error') {
         setError(msg.message);
+        busyRef.current = false;
+        setProgress({ fraction: 0, status: 'Stopped with an error' });
         setRunning(false);
       }
     };
     w.onerror = (ev) => {
       setError(ev.message || 'Worker error');
+      busyRef.current = false;
       setRunning(false);
     };
     workerRef.current = w;
@@ -67,16 +91,21 @@ export function App() {
   };
 
   const runLab = (labId: LabId, customParams?: unknown) => {
-    const w = workerRef.current ?? spawnWorker();
+    // A run that is still going on would delay this one: replace its worker.
+    const w = busyRef.current || !workerRef.current ? spawnWorker() : workerRef.current;
+    const params = customParams ?? allParams[labId];
+    runParamsRef.current = params;
+    busyRef.current = true;
     const runId = ++runIdRef.current;
     setError(null);
     setRunning(true);
-    setProgress({ fraction: 0.05, status: `Launching ${labId}…` });
-    w.postMessage({ runId, labId, params: customParams ?? allParams[labId] });
+    setProgress({ fraction: 0, status: `Starting ${labId}…` });
+    w.postMessage({ runId, labId, params });
   };
 
   const cancelRun = () => {
     runIdRef.current++;
+    busyRef.current = false;
     spawnWorker();
     setRunning(false);
     setProgress({ fraction: 0, status: 'Cancelled' });
@@ -107,8 +136,12 @@ export function App() {
   const handleLabChange = (nextLab: LabId) => {
     setActiveLab(nextLab);
     setViewMode('labs');
-    if (!results[nextLab]) {
+    setError(null);
+    const known = results[nextLab];
+    if (!known) {
       runLab(nextLab, allParams[nextLab]);
+    } else if (!running) {
+      setProgress({ fraction: 1, status: `Done (${known.result.elapsedMs.toFixed(0)} ms)` });
     }
   };
 
@@ -116,60 +149,46 @@ export function App() {
     setPinnedEqIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const currentResult = results[activeLab] ?? null;
+  const currentRun = results[activeLab] ?? null;
+  const currentResult = currentRun?.result ?? null;
+  const outdated = currentRun !== null && JSON.stringify(currentRun.params) !== JSON.stringify(allParams[activeLab]);
 
   const exportJson = () => {
-    const blob = new Blob(
-      [
-        JSON.stringify(
-          {
-            viewMode,
-            lab: activeLab,
-            params: allParams[activeLab],
-            selectedEqId,
-            pinnedEqIds,
-            result: currentResult,
-          },
-          null,
-          2
-        ),
-      ],
-      { type: 'application/json' }
+    download(
+      `principia-${activeLab.toLowerCase()}.json`,
+      'application/json',
+      JSON.stringify(
+        {
+          viewMode,
+          lab: activeLab,
+          params: currentRun?.params ?? allParams[activeLab], // the parameters of this result
+          selectedEqId,
+          pinnedEqIds,
+          result: currentResult,
+        },
+        null,
+        2
+      )
     );
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `principia-${activeLab.toLowerCase()}.json`;
-    a.click();
   };
 
   const exportCsv = () => {
-    if (!currentResult || !currentResult.charts.length) return;
-    const ch = currentResult.charts[0];
-    const lines = ['series,x,y,yErr'];
-    for (const s of ch.series) {
-      for (const p of s.points) lines.push(`"${s.name}",${p.x},${p.y},${p.yErr ?? ''}`);
-    }
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `principia-${activeLab.toLowerCase()}.csv`;
-    a.click();
+    if (!currentResult) return;
+    download(`principia-${activeLab.toLowerCase()}.csv`, 'text/csv', chartsToCsv(currentResult.charts));
   };
 
-  const copyUrl = () => {
-    const payload = btoa(
-      JSON.stringify({
-        viewMode,
-        lab: activeLab,
-        params: allParams[activeLab],
-        selectedEqId,
-        pinnedEqIds,
-      })
-    );
+  const copyUrl = async () => {
+    const payload = encodeShareState({ viewMode, lab: activeLab, params: allParams[activeLab], selectedEqId, pinnedEqIds });
     const url = `${location.origin}${location.pathname}?state=${encodeURIComponent(payload)}`;
-    navigator.clipboard?.writeText(url).catch(() => {});
-    setToast('Shareable URL copied');
-    setTimeout(() => setToast(''), 2200);
+    try {
+      await navigator.clipboard.writeText(url);
+      setToast('Shareable URL copied');
+    } catch {
+      // No clipboard access: put the link into the address bar, from where it can be copied.
+      history.replaceState(null, '', url);
+      setToast('Copying is blocked. The link is now in the address bar');
+    }
+    setTimeout(() => setToast(''), 4000);
   };
 
   const renderControls = () => {
@@ -180,13 +199,13 @@ export function App() {
           <div className="preset-bar">
             <button onClick={() => { const np: VortexParams = { ...p, preset: 'taylor-green', viscosity: 0.0, tEnd: 1.0 }; updateParam('VortexBlowup', np); runLab('VortexBlowup', np); }}>Taylor–Green Inviscid</button>
             <button onClick={() => { const np: VortexParams = { ...p, preset: 'anti-parallel', viscosity: 0.015, tEnd: 1.2 }; updateParam('VortexBlowup', np); runLab('VortexBlowup', np); }}>Anti-Parallel Tubes</button>
-            <button onClick={() => { const np: VortexParams = { ...p, preset: 'dipole', viscosity: 0.01, tEnd: 1.0 }; updateParam('VortexBlowup', np); runLab('VortexBlowup', np); }}>ABC Dipole</button>
+            <button onClick={() => { const np: VortexParams = { ...p, preset: 'dipole', viscosity: 0.01, tEnd: 1.0 }; updateParam('VortexBlowup', np); runLab('VortexBlowup', np); }}>Perturbed ABC Flow</button>
           </div>
           <label>Flow Preset
             <select value={p.preset} onChange={(e) => updateParam('VortexBlowup', { preset: e.target.value as VortexParams['preset'] })}>
               <option value="taylor-green">Taylor–Green Vortex</option>
               <option value="anti-parallel">Anti-Parallel Vortex Tubes</option>
-              <option value="dipole">Perturbed 3D Dipole</option>
+              <option value="dipole">Perturbed ABC Flow</option>
             </select>
           </label>
           <label>Grid Resolution N³
@@ -210,8 +229,8 @@ export function App() {
       return (
         <>
           <div className="preset-bar">
-            <button onClick={() => { const np: ZetaParams = { tMin: 10, tMax: 75, samples: 900, gueCount: 80 }; updateParam('ZetaZero', np); runLab('ZetaZero', np); }}>First ~20 Zeros</button>
-            <button onClick={() => { const np: ZetaParams = { tMin: 100, tMax: 165, samples: 1200, gueCount: 120 }; updateParam('ZetaZero', np); runLab('ZetaZero', np); }}>Gram Block (t≈126)</button>
+            <button onClick={() => { const np: ZetaParams = { tMin: 10, tMax: 75, samples: 900, gueCount: 80 }; updateParam('ZetaZero', np); runLab('ZetaZero', np); }}>First 18 Zeros</button>
+            <button onClick={() => { const np: ZetaParams = { tMin: 100, tMax: 165, samples: 1200, gueCount: 120 }; updateParam('ZetaZero', np); runLab('ZetaZero', np); }}>Zeros 30 to 60</button>
           </div>
           <label>T_min: <b>{p.tMin}</b>
             <input type="range" min={6} max={200} step={2} value={p.tMin} onChange={(e) => updateParam('ZetaZero', { tMin: +e.target.value, tMax: Math.max(p.tMax, +e.target.value + 15) })} />
@@ -252,13 +271,13 @@ export function App() {
             <button onClick={() => { const np: SatParams = { ...p, mode: 'ksat', k: 2, numVars: 40, alphaMin: 0.4, alphaMax: 2.0 }; updateParam('PvsNPWitness', np); runLab('PvsNPWitness', np); }}>2-SAT α_c=1.0</button>
           </div>
           <label>Solver Mode
-            <select value={p.mode} onChange={(e) => updateParam('PvsNPWitness', { mode: e.target.value as 'ksat' | 'xorsat' })}>
+            <select value={p.mode} onChange={(e) => updateParam('PvsNPWitness', densityRange(e.target.value as SatParams['mode'], p.k))}>
               <option value="ksat">Random k-SAT (CDCL)</option>
               <option value="xorsat">Random k-XOR-SAT (GF(2))</option>
             </select>
           </label>
           <label>Clause Width k
-            <select value={p.k} onChange={(e) => updateParam('PvsNPWitness', { k: Number(e.target.value) as 2 | 3 | 4 })}>
+            <select value={p.k} onChange={(e) => updateParam('PvsNPWitness', densityRange(p.mode, Number(e.target.value) as SatParams['k']))}>
               <option value={2}>k = 2</option>
               <option value={3}>k = 3</option>
               <option value={4}>k = 4</option>
@@ -279,7 +298,7 @@ export function App() {
         <>
           <div className="preset-bar">
             <button onClick={() => { const np: YangMillsParams = { ...p, dim: 4, latticeL: 4, betaMin: 0.4, betaMax: 3.2 }; updateParam('YangMillsGap', np); runLab('YangMillsGap', np); }}>4D SU(2) Crossover</button>
-            <button onClick={() => { const np: YangMillsParams = { ...p, dim: 3, latticeL: 5, betaMin: 0.4, betaMax: 3.6 }; updateParam('YangMillsGap', np); runLab('YangMillsGap', np); }}>3D Confinement</button>
+            <button onClick={() => { const np: YangMillsParams = { ...p, dim: 3, latticeL: 5, betaMin: 0.4, betaMax: 3.6 }; updateParam('YangMillsGap', np); runLab('YangMillsGap', np); }}>3D SU(2)</button>
           </div>
           <label>Spacetime Dim d
             <select value={p.dim} onChange={(e) => updateParam('YangMillsGap', { dim: Number(e.target.value) as 2 | 3 | 4 })}>
@@ -430,6 +449,7 @@ export function App() {
           <section className="viz-panel">
             {currentResult ? (
               <div className="viewport-grid">
+                {outdated && !running && <div className="error-banner">These results belong to other parameters. Run the lab again to update them.</div>}
                 <LabVisualizer labId={activeLab} result={currentResult} />
                 <ViewportCanvas
                   charts={currentResult.charts}
@@ -439,7 +459,7 @@ export function App() {
                 />
               </div>
             ) : (
-              <div className="empty-state">Computing live results in Web Worker…</div>
+              <div className="empty-state">{running ? 'Computing in a Web Worker…' : 'No result yet. Run the lab.'}</div>
             )}
           </section>
 

@@ -2,8 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { HeatmapSpec, LabId, LabResult } from '../engines/types';
 import { sievePrimes } from '../engines/goldbachSieves';
 import { solveCdcl } from '../engines/pVsNpWitness';
+import { besselRatio, randomSU2, sampleCreutzX0 } from '../engines/yangMillsGap';
+import { zetaAt } from '../engines/zetaZero';
 
-// ---------- 1. VortexBlowup: Interactive Vorticity Field + Advected Fluid Tracers ----------
+// ---------- 1. VortexBlowup: Vorticity Field with Particles in the Velocity Field ----------
 function VortexInteractive({ heatmap }: { heatmap?: HeatmapSpec }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [palette, setPalette] = useState<'inferno' | 'plasma' | 'cyan'>('inferno');
@@ -15,7 +17,8 @@ function VortexInteractive({ heatmap }: { heatmap?: HeatmapSpec }) {
     const c = canvasRef.current;
     if (!c) return;
     const ctx = c.getContext('2d')!;
-    const { nx, ny, values, minVal, maxVal } = heatmap;
+    const { nx, ny, values, u, v, minVal, maxVal } = heatmap;
+    const peak = Math.max(1e-9, ...u.map(Math.abs), ...v.map(Math.abs));
     const range = Math.max(1e-9, maxVal - minVal);
 
     // Build colormap background once per palette/heatmap
@@ -46,11 +49,10 @@ function VortexInteractive({ heatmap }: { heatmap?: HeatmapSpec }) {
     }
     octx.putImageData(img, 0, 0);
 
-    // Seed tracer particles advected along local vorticity-gradient tangent (iso-vorticity swirls)
+    // Particles follow the in-plane velocity of the final time, held fixed (nearest grid value)
     const particles = Array.from({ length: 140 }, (_, k) => ({
       x: ((k * 0.6180339) % 1) * c.width,
       y: ((k * 0.381966 + 0.17) % 1) * c.height,
-      life: Math.random() * 100,
     }));
 
     let raf = 0;
@@ -58,18 +60,12 @@ function VortexInteractive({ heatmap }: { heatmap?: HeatmapSpec }) {
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(off, 0, 0, c.width, c.height);
 
-      // Overlay glowing advected vortex tracers
       ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
       for (const pt of particles) {
-        const gx = Math.min(nx - 2, Math.max(1, Math.floor((pt.x / c.width) * nx)));
-        const gy = Math.min(ny - 2, Math.max(1, Math.floor(((c.height - pt.y) / c.height) * ny)));
-        const dwdx = values[gy * nx + (gx + 1)] - values[gy * nx + (gx - 1)];
-        const dwdy = values[(gy + 1) * nx + gx] - values[(gy - 1) * nx + gx];
-        const mag = Math.hypot(dwdx, dwdy) + 1e-4;
-        const speed = 1.4 + 2.4 * ((values[gy * nx + gx] - minVal) / range);
-        // Perpendicular tangent vector swirls around vorticity cores
-        const vx = (-dwdy / mag) * speed;
-        const vy = (-dwdx / mag) * speed;
+        const gx = Math.min(nx - 1, Math.floor((pt.x / c.width) * nx));
+        const gy = Math.max(0, Math.min(ny - 1, Math.floor(((c.height - pt.y) / c.height) * ny)));
+        const vx = (u[gy * nx + gx] / peak) * 2.2 * (c.width / c.height);
+        const vy = (-v[gy * nx + gx] / peak) * 2.2; // canvas y points down
         if (animate) {
           pt.x = (pt.x + vx + c.width) % c.width;
           pt.y = (pt.y + vy + c.height) % c.height;
@@ -88,7 +84,7 @@ function VortexInteractive({ heatmap }: { heatmap?: HeatmapSpec }) {
   return (
     <div className="viz-hero-card">
       <div className="viz-hero-head">
-        <strong>Interactive 3D Mid-Plane Vorticity &amp; Swirl Tracer Field</strong>
+        <strong>Mid-Plane |ω| with Particles in the Final Velocity Field (in-plane part)</strong>
         <div className="viz-hero-tools">
           <select value={palette} onChange={(e) => setPalette(e.target.value as 'inferno' | 'plasma' | 'cyan')}>
             <option value="inferno">Inferno</option>
@@ -116,12 +112,17 @@ function VortexInteractive({ heatmap }: { heatmap?: HeatmapSpec }) {
   );
 }
 
-// ---------- 2. ZetaZero: Animated Critical-Line Spiral zeta(1/2 + i*t) ----------
+// ---------- 2. ZetaZero: Partial Sums and Value of zeta(1/2 + i*t) ----------
 function ZetaSpiralInteractive({ result }: { result: LabResult }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const detectedZeros = (result.table?.rows ?? []).map((r) => Number(r[1])).filter(Number.isFinite);
-  const [tVal, setTVal] = useState<number>(detectedZeros[0] ?? 14.134725);
+  const detectedZeros = (result.table?.rows ?? []).map((r) => ({ index: Number(r[0]), t: Number(r[1]) }));
+  const curve = result.charts[0].series[0].points;
+  const tStart = curve[0].x, tEnd = curve[curve.length - 1].x;
+  const [tVal, setTVal] = useState<number>(detectedZeros[0]?.t ?? tStart);
   const [playing, setPlaying] = useState<boolean>(true);
+
+  // A new run can have another height range.
+  useEffect(() => { setTVal(detectedZeros[0]?.t ?? tStart); }, [result]);
 
   useEffect(() => {
     let raf = 0;
@@ -144,8 +145,7 @@ function ZetaSpiralInteractive({ result }: { result: LabResult }) {
       ctx.moveTo(cx, 0); ctx.lineTo(cx, H);
       ctx.stroke();
 
-      // Plot Dirichlet eta alternating partial sums (convergent everywhere on Re(s)=1/2!):
-      // eta(1/2 + it) = sum_{n=1}^M (-1)^{n-1} n^{-1/2 - it} = (1 - 2^{1/2 - it}) zeta(1/2 + it)
+      // Path: partial sums of eta(1/2 + it) = sum (-1)^(n-1) n^(-1/2 - it) = (1 - 2^(1/2 - it)) zeta(1/2 + it)
       const M = 140;
       let re = 0, im = 0;
       ctx.beginPath();
@@ -161,19 +161,13 @@ function ZetaSpiralInteractive({ result }: { result: LabResult }) {
       ctx.lineWidth = 1.6;
       ctx.stroke();
 
-      // Convert eta -> zeta by dividing by (1 - 2^{1/2 - it})
-      const a = Math.SQRT2 * Math.cos(-curT * Math.LN2);
-      const b = Math.SQRT2 * Math.sin(-curT * Math.LN2);
-      const dr = 1 - a, di = -b;
-      const d2 = dr * dr + di * di;
-      const zr = (re * dr + im * di) / d2;
-      const zi = (im * dr - re * di) / d2;
+      const { re: zr, im: zi } = zetaAt(0.5, curT);
       const zMag = Math.hypot(zr, zi);
 
-      // Glowing endpoint for zeta(1/2 + it)
+      // The value zeta(1/2 + it)
       const px = cx + zr * scale;
       const py = cy - zi * scale;
-      const nearZero = zMag < 0.18;
+      const nearZero = zMag < 1e-3;
       ctx.save();
       ctx.shadowColor = nearZero ? '#4ade80' : '#f43f5e';
       ctx.shadowBlur = nearZero ? 22 : 12;
@@ -191,11 +185,13 @@ function ZetaSpiralInteractive({ result }: { result: LabResult }) {
 
       ctx.fillStyle = '#e2e8f0';
       ctx.font = '12px ui-monospace, monospace';
-      ctx.fillText(`t = ${curT.toFixed(5)}   |ζ(1/2 + it)| ≈ ${zMag.toFixed(4)}${nearZero ? '  ★ ZERO HIT!' : ''}`, 14, 22);
+      ctx.fillText(`t = ${curT.toFixed(5)}   |ζ(1/2 + it)| = ${zMag.toFixed(6)}${nearZero ? '  zero' : ''}`, 14, 22);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillText('line: partial sums of η(1/2 + it), dot: ζ(1/2 + it)', 14, 40);
 
       if (playing) {
         curT += 0.025;
-        if (curT > 55) curT = 10;
+        if (curT > tEnd) curT = tStart;
         setTVal(curT);
         raf = requestAnimationFrame(draw);
       }
@@ -207,11 +203,11 @@ function ZetaSpiralInteractive({ result }: { result: LabResult }) {
   return (
     <div className="viz-hero-card">
       <div className="viz-hero-head">
-        <strong>Live Complex-Plane Spiral ζ(1/2 + it) &amp; Zero-Crossing Tracker</strong>
+        <strong>ζ(1/2 + it) in the Complex Plane</strong>
         <div className="viz-hero-tools">
           <button onClick={() => setPlaying((p) => !p)}>{playing ? 'Pause' : 'Animate t'}</button>
           {detectedZeros.slice(0, 4).map((z, i) => (
-            <button key={i} onClick={() => { setPlaying(false); setTVal(z); }}>γ_{i + 1}</button>
+            <button key={i} onClick={() => { setPlaying(false); setTVal(z.t); }}>γ{z.index}</button>
           ))}
         </div>
       </div>
@@ -221,8 +217,8 @@ function ZetaSpiralInteractive({ result }: { result: LabResult }) {
           <span>Height t = {tVal.toFixed(4)}</span>
           <input
             type="range"
-            min={10}
-            max={60}
+            min={tStart}
+            max={tEnd}
             step={0.01}
             value={tVal}
             onChange={(e) => { setPlaying(false); setTVal(parseFloat(e.target.value)); }}
@@ -274,12 +270,12 @@ function GoldbachChordInteractive() {
     pairs.forEach(([p, q], idx) => {
       const x1 = toX(p), x2 = toX(q);
       const mid = 0.5 * (x1 + x2);
-      const r = Math.max(4, (x2 - x1) * 0.5);
+      const r = (x2 - x1) * 0.5;
       const hue = 190 + (idx / Math.max(1, pairs.length)) * 130;
       ctx.strokeStyle = `hsla(${hue}, 90%, 62%, 0.72)`;
       ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(mid, baseY, Math.min(r, baseY - 14), Math.PI, 0);
+      ctx.ellipse(mid, baseY, r, (r / (span / 2)) * (baseY - 34), 0, Math.PI, 0);
       ctx.stroke();
 
       ctx.fillStyle = '#4ade80';
@@ -345,7 +341,7 @@ function SatGraphInteractive() {
       setAssign(res.model);
       setStatus(`CDCL SAT ✓ (${res.decisions} decisions, ${res.conflicts} conflicts)`);
     } else {
-      setStatus(`CDCL UNSAT ✗ (${res.conflicts} conflicts — provably unsatisfiable)`);
+      setStatus(res.status === 'unknown' ? 'The conflict limit was reached without an answer' : `CDCL UNSAT ✗ (${res.conflicts} conflicts: no assignment satisfies all clauses)`);
     }
   };
 
@@ -381,7 +377,7 @@ function SatGraphInteractive() {
   );
 }
 
-// ---------- 5. YangMillsGap: Live Animated 2D SU(2) Lattice Plaquette Heat-Bath ----------
+// ---------- 5. YangMillsGap: Animated 2D SU(2) Lattice, one heat-bath sweep per frame ----------
 function YangMillsLatticeInteractive() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const L = 14;
@@ -389,15 +385,13 @@ function YangMillsLatticeInteractive() {
   const [playing, setPlaying] = useState<boolean>(true);
   const [avgP, setAvgP] = useState<number>(0);
 
-  // Store 2D SU(2) quaternion links in ref so heat-bath sweeps run continuously at 60fps
+  // The links live in a ref, so that sweeps do not render the component
   const linksRef = useRef<Float64Array>(new Float64Array(L * L * 2 * 4));
   const initLinks = (hot: boolean) => {
     const arr = linksRef.current;
     for (let i = 0; i < L * L * 2; i++) {
       if (hot) {
-        let a = Math.random() * 2 - 1, b = Math.random() * 2 - 1, c = Math.random() * 2 - 1, d = Math.random() * 2 - 1;
-        const n = Math.hypot(a, b, c, d) || 1;
-        arr[4 * i] = a / n; arr[4 * i + 1] = b / n; arr[4 * i + 2] = c / n; arr[4 * i + 3] = d / n;
+        arr.set(randomSU2(Math.random), 4 * i);
       } else {
         arr[4 * i] = 1; arr[4 * i + 1] = 0; arr[4 * i + 2] = 0; arr[4 * i + 3] = 0;
       }
@@ -427,7 +421,7 @@ function YangMillsLatticeInteractive() {
 
     let raf = 0;
     const sweepAndDraw = () => {
-      // One Metropolis/heat-bath sweep on 2D SU(2) links
+      // One heat-bath sweep on 2D SU(2) links
       if (playing) {
         for (let y = 0; y < L; y++) {
           for (let x = 0; x < L; x++) {
@@ -439,16 +433,14 @@ function YangMillsLatticeInteractive() {
                 ? qMul(qMul(qDag(getL(x+1, y-1, 1)), qDag(getL(x, y-1, 0))), getL(x, y-1, 1))
                 : qMul(qMul(qDag(getL(x-1, y+1, 0)), qDag(getL(x-1, y, 1))), getL(x-1, y, 0));
               const A = [fwd[0]+bwd[0], fwd[1]+bwd[1], fwd[2]+bwd[2], fwd[3]+bwd[3]];
-              const u = getL(x, y, mu);
-              const eps = 0.45;
-              const cand = [u[0]+(Math.random()-0.5)*eps, u[1]+(Math.random()-0.5)*eps, u[2]+(Math.random()-0.5)*eps, u[3]+(Math.random()-0.5)*eps];
-              const cn = Math.hypot(cand[0], cand[1], cand[2], cand[3]) || 1;
-              const uNew = [cand[0]/cn, cand[1]/cn, cand[2]/cn, cand[3]/cn];
-              const sOld = qMul(u, A)[0];
-              const sNew = qMul(uNew, A)[0];
-              if (sNew > sOld || Math.random() < Math.exp(beta * (sNew - sOld))) {
-                setL(x, y, mu, uNew);
-              }
+              // Weight exp(beta Re(U A)) with A = k a, a in SU(2): draw X = U a, then U = X a^-1.
+              const k = Math.hypot(A[0], A[1], A[2], A[3]);
+              if (k < 1e-12) { setL(x, y, mu, randomSU2(Math.random)); continue; }
+              const x0 = sampleCreutzX0(beta * k, Math.random);
+              const s = Math.sqrt(Math.max(0, 1 - x0 * x0));
+              const cosT = 2 * Math.random() - 1, sinT = Math.sqrt(1 - cosT * cosT), phi = 2 * Math.PI * Math.random();
+              const X = [x0, s * sinT * Math.cos(phi), s * sinT * Math.sin(phi), s * cosT];
+              setL(x, y, mu, qMul(X, qDag(A.map((c) => c / k))));
             }
           }
         }
@@ -489,7 +481,7 @@ function YangMillsLatticeInteractive() {
       <canvas ref={canvasRef} width={420} height={190} className="hero-canvas" style={{ maxWidth: 420, margin: '0 auto' }} />
       <div className="viz-hero-foot">
         <label className="scrub-row">
-          <span>Live Coupling β = {beta.toFixed(2)} (low β = disordered confinement, high β = ordered weak coupling)</span>
+          <span>Live Coupling β = {beta.toFixed(2)} (low β: disordered, high β: ordered; exact ⟨P⟩ in the infinite plane = {besselRatio(beta).toFixed(3)})</span>
           <input type="range" min={0.2} max={6.0} step={0.1} value={beta} onChange={(e) => setBeta(+e.target.value)} />
         </label>
       </div>
@@ -497,12 +489,12 @@ function YangMillsLatticeInteractive() {
   );
 }
 
-// ---------- 6. HodgeCycles: Rotating 3D Calabi-Yau / Fermat Cross-Section Projection ----------
+// ---------- 6. HodgeCycles: Projection of the Fermat Curve z1^d + z2^d = 1 ----------
 function CalabiYauInteractive({ degree }: { degree: number }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [rotY, setRotY] = useState(0.5);
   const [autoSpin, setAutoSpin] = useState(true);
-  const d = Math.max(2, Math.min(7, degree));
+  const d = degree;
 
   useEffect(() => {
     let raf = 0;
@@ -528,7 +520,8 @@ function CalabiYauInteractive({ degree }: { degree: number }) {
         return [cx + x1 * scale, cy - y2 * scale];
       };
 
-      // Hanson's Calabi-Yau quintic/Fermat slice: z1^d + z2^d = 1 -> k1, k2 in 0..d-1 sheets
+      // Hanson's parametrization by d x d patches: z1 = e^(2 pi i k1/d) cosh(w)^(2/d),
+      // z2 = e^(2 pi i k2/d) (-i sinh w)^(2/d), so z1^d + z2^d = cosh^2 w - sinh^2 w = 1.
       const steps = 16;
       for (let k1 = 0; k1 < d; k1++) {
         for (let k2 = 0; k2 < d; k2++) {
@@ -540,13 +533,12 @@ function CalabiYauInteractive({ degree }: { degree: number }) {
             ctx.beginPath();
             for (let iu = 0; iu <= steps; iu++) {
               const u = -0.9 + (iu / steps) * 1.8;
-              // Complex cosh(u + i v)^{2/d} and sinh(u + i v)^{2/d}
               const cr = Math.cosh(u) * Math.cos(v), ci = Math.sinh(u) * Math.sin(v);
               const sr = Math.sinh(u) * Math.cos(v), si = Math.cosh(u) * Math.sin(v);
               const r1 = Math.pow(Math.hypot(cr, ci), 2 / d);
-              const a1 = (Math.atan2(ci, cr) + 2 * Math.PI * k1) / d;
+              const a1 = (2 * Math.atan2(ci, cr) + 2 * Math.PI * k1) / d;
               const r2 = Math.pow(Math.hypot(sr, si), 2 / d);
-              const a2 = (Math.atan2(si, sr) + 2 * Math.PI * k2) / d;
+              const a2 = (2 * Math.atan2(-sr, si) + 2 * Math.PI * k2) / d;
               const x = r1 * Math.cos(a1);
               const y = r2 * Math.cos(a2);
               const z = r1 * Math.sin(a1) * 0.7 + r2 * Math.sin(a2) * 0.7;
@@ -560,7 +552,7 @@ function CalabiYauInteractive({ degree }: { degree: number }) {
 
       ctx.fillStyle = '#94a3b8';
       ctx.font = '12px ui-monospace, monospace';
-      ctx.fillText(`Fermat / Calabi–Yau Projection z₁^${d} + z₂^${d} = 1 (${d * d} complex sheets)`, 14, 20);
+      ctx.fillText(`z₁^${d} + z₂^${d} = 1, drawn in ${d * d} patches`, 14, 20);
 
       if (autoSpin) {
         angle += 0.012;
@@ -574,7 +566,7 @@ function CalabiYauInteractive({ degree }: { degree: number }) {
   return (
     <div className="viz-hero-card">
       <div className="viz-hero-head">
-        <strong>Interactive 3D Fermat / Calabi–Yau Slice (Degree d = {d})</strong>
+        <strong>Fermat Curve of Degree d = {d}: a 2D Slice of the Fermat Hypersurface</strong>
         <div className="viz-hero-tools">
           <button onClick={() => setAutoSpin((s) => !s)}>{autoSpin ? 'Pause Spin' : 'Auto-Spin'}</button>
         </div>
@@ -591,7 +583,7 @@ function CalabiYauInteractive({ degree }: { degree: number }) {
           }
         }}
       />
-      <div className="viz-hero-foot">Drag horizontally on the canvas to orbit the complex projective manifold slice.</div>
+      <div className="viz-hero-foot">Drag horizontally to rotate. Three real coordinates mixed from the four of ℂ²; other hypersurfaces of the family are not drawn.</div>
     </div>
   );
 }
@@ -609,6 +601,7 @@ export function LabVisualizer({ labId, result }: { labId: LabId; result: LabResu
     case 'YangMillsGap':
       return <YangMillsLatticeInteractive />;
     case 'HodgeCycles':
-      return <CalabiYauInteractive degree={result.hodgeDiamond?.fermatInfo?.degree ?? 4} />;
+      // Only the hypersurface family has a Fermat member to draw.
+      return result.hodgeDiamond?.fermatInfo ? <CalabiYauInteractive degree={result.hodgeDiamond.fermatInfo.degree} /> : null;
   }
 }
