@@ -1376,26 +1376,20 @@ export function getEquationVisualSpec(eq: EquationEntry): ResolvedVisualSpec {
   }
 }
 
+/** Equations share parameter names with other ranges, so each one starts with sliders of its own. */
 export function EquationVisualizer({ eq }: { eq: EquationEntry }) {
+  return <VisualExplorer key={eq.id} eq={eq} />;
+}
+
+function VisualExplorer({ eq }: { eq: EquationEntry }) {
   const spec = useMemo(() => getEquationVisualSpec(eq), [eq]);
-  const [vals, setVals] = useState<Record<string, number>>({});
+  const [vals, setVals] = useState<Record<string, number>>(() => Object.fromEntries(spec.params.map((p) => [p.key, p.defaultVal])));
   const [hoverInfo, setHoverInfo] = useState<string>('');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  useEffect(() => {
-    const init: Record<string, number> = {};
-    for (const p of spec.params) init[p.key] = p.defaultVal;
-    setVals(init);
-    setHoverInfo('');
-  }, [spec]);
-
-  const scalar = useMemo(() => {
-    if (!spec.evalScalar || spec.params.some((p) => vals[p.key] === undefined)) return null;
-    return spec.evalScalar(vals);
-  }, [spec, vals]);
+  const scalar = useMemo(() => spec.evalScalar?.(vals) ?? null, [spec, vals]);
 
   useEffect(() => {
-    if (spec.params.some((p) => vals[p.key] === undefined)) return;
     const c = canvasRef.current;
     if (!c) return;
     const ctx = c.getContext('2d');
@@ -1769,13 +1763,13 @@ export function EquationVisualizer({ eq }: { eq: EquationEntry }) {
       <p className="muted" style={{ marginBottom: 8 }}>{spec.subtitle}</p>
       {spec.params.map((p) => (
         <label key={p.key} className="eq-slider-label">
-          <span>{p.label}: <strong>{vals[p.key] ?? p.defaultVal}</strong></span>
+          <span>{p.label}: <strong>{vals[p.key]}</strong></span>
           <input
             type="range"
             min={p.min}
             max={p.max}
             step={p.step}
-            value={vals[p.key] ?? p.defaultVal}
+            value={vals[p.key]}
             onChange={(e) => setVals((prev) => ({ ...prev, [p.key]: parseFloat(e.target.value) }))}
           />
         </label>
