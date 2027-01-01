@@ -5,6 +5,7 @@ import { goldbachCount, sievePrimes, singularSeries } from '../engines/goldbachS
 import { solveCdcl } from '../engines/pVsNpWitness';
 import { mulberry32 } from '../engines/yangMillsGap';
 import { formatTick, readableInterval } from './chartScale';
+import { motionAllowed } from './motion';
 import { fermatHodgeAnalysis, hodgeCompleteIntersection } from '../engines/hodgeCycles';
 
 type VisualKind =
@@ -1387,6 +1388,9 @@ function VisualExplorer({ eq }: { eq: EquationEntry }) {
   const [vals, setVals] = useState<Record<string, number>>(() => Object.fromEntries(spec.params.map((p) => [p.key, p.defaultVal])));
   const [hoverInfo, setHoverInfo] = useState<string>('');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const moves = spec.kind === 'wave-anim' || spec.geomType === 'polyhedron';
+  const [playing, setPlaying] = useState(motionAllowed);
+  const frameRef = useRef(0); // kept while paused
 
   const scalar = useMemo(() => spec.evalScalar?.(vals) ?? null, [spec, vals]);
 
@@ -1398,7 +1402,6 @@ function VisualExplorer({ eq }: { eq: EquationEntry }) {
 
     const W = c.width, H = c.height;
     let raf = 0;
-    let frame = 0;
 
     const render = () => {
       ctx.clearRect(0, 0, W, H);
@@ -1586,7 +1589,7 @@ function VisualExplorer({ eq }: { eq: EquationEntry }) {
           const x0 = cx - (Math.min(0, x2) + Math.max(a, x2)) / 2, y0 = cy + h / 2;
           path([[x0, y0], [x0 + a, y0], [x0 + x2, y0 - h]], 'rgba(74,222,128,0.18)', '#4ade80');
         } else if (spec.geomType === 'polyhedron') {
-          const ang = frame * 0.025;
+          const ang = frameRef.current * 0.025;
           const solid = Math.round(vals.solid ?? 1);
           const verts: [number, number, number][] =
             solid === 0
@@ -1611,8 +1614,6 @@ function VisualExplorer({ eq }: { eq: EquationEntry }) {
             const [x1, y1] = proj(verts[i]), [x2, y2] = proj(verts[j]);
             ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
           }
-          frame++;
-          raf = requestAnimationFrame(render);
         }
       } else if (spec.kind === 'matrix2d') {
         const cx = W / 2, cy = H / 2, sc = 36;
@@ -1653,7 +1654,7 @@ function VisualExplorer({ eq }: { eq: EquationEntry }) {
         ctx.strokeStyle = '#4ade80'; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + a * sc, cy - cc * sc); ctx.stroke();
         ctx.strokeStyle = '#f43f5e'; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + b * sc, cy - d * sc); ctx.stroke();
       } else if (spec.kind === 'wave-anim') {
-        const t = frame * 0.04;
+        const t = frameRef.current * 0.04;
         if (spec.animType === 'heat') {
           const alpha = vals.alpha ?? 0.6;
           const tau = (t * 0.25) % 1.5;
@@ -1734,8 +1735,6 @@ function VisualExplorer({ eq }: { eq: EquationEntry }) {
             }
           }
         }
-        frame++;
-        raf = requestAnimationFrame(render);
       } else if (spec.kind === 'elliptic-curve') {
         const a = vals.a ?? -2, b = vals.b ?? 1;
         const cx = W / 2, cy = H / 2, sc = 40;
@@ -1752,11 +1751,15 @@ function VisualExplorer({ eq }: { eq: EquationEntry }) {
           }
         }
       }
+      if (moves && playing) {
+        frameRef.current++;
+        raf = requestAnimationFrame(render);
+      }
     };
 
     render();
     return () => cancelAnimationFrame(raf);
-  }, [spec, vals, eq.id]);
+  }, [spec, vals, eq.id, moves, playing]);
 
   return (
     <div className="inspector-section">
@@ -1797,6 +1800,7 @@ function VisualExplorer({ eq }: { eq: EquationEntry }) {
         }}
         onMouseLeave={() => setHoverInfo('')}
       />
+      {moves && <button style={{ marginTop: 6 }} onClick={() => setPlaying((v) => !v)}>{playing ? 'Pause' : 'Play'}</button>}
       {hoverInfo && <div className="hover-readout" style={{ marginTop: 4 }}>{hoverInfo}</div>}
     </div>
   );

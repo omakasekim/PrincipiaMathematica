@@ -1,16 +1,22 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { HeatmapSpec, LabId, LabResult } from '../engines/types';
 import { sievePrimes } from '../engines/goldbachSieves';
 import { solveCdcl } from '../engines/pVsNpWitness';
 import { besselRatio, randomSU2, sampleCreutzX0 } from '../engines/yangMillsGap';
 import { zetaAt } from '../engines/zetaZero';
+import { motionAllowed } from './motion';
 
 // ---------- 1. VortexBlowup: Vorticity Field with Particles in the Velocity Field ----------
 function VortexInteractive({ heatmap }: { heatmap?: HeatmapSpec }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [palette, setPalette] = useState<'inferno' | 'plasma' | 'cyan'>('inferno');
-  const [animate, setAnimate] = useState(true);
+  const [animate, setAnimate] = useState(motionAllowed);
   const [probe, setProbe] = useState<string>('Hover field to probe |ω(x,y)|');
+  // Places as shares of width and height; they stay where they are when the flow is paused.
+  const particles = useMemo(
+    () => Array.from({ length: 140 }, (_, k) => ({ x: (k * 0.6180339) % 1, y: (k * 0.381966 + 0.17) % 1 })),
+    [heatmap]
+  );
 
   useEffect(() => {
     if (!heatmap) return;
@@ -49,12 +55,6 @@ function VortexInteractive({ heatmap }: { heatmap?: HeatmapSpec }) {
     }
     octx.putImageData(img, 0, 0);
 
-    // Particles follow the in-plane velocity of the final time, held fixed (nearest grid value)
-    const particles = Array.from({ length: 140 }, (_, k) => ({
-      x: ((k * 0.6180339) % 1) * c.width,
-      y: ((k * 0.381966 + 0.17) % 1) * c.height,
-    }));
-
     let raf = 0;
     const renderFrame = () => {
       ctx.imageSmoothingEnabled = true;
@@ -62,23 +62,23 @@ function VortexInteractive({ heatmap }: { heatmap?: HeatmapSpec }) {
 
       ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
       for (const pt of particles) {
-        const gx = Math.min(nx - 1, Math.floor((pt.x / c.width) * nx));
-        const gy = Math.max(0, Math.min(ny - 1, Math.floor(((c.height - pt.y) / c.height) * ny)));
-        const vx = (u[gy * nx + gx] / peak) * 2.2 * (c.width / c.height);
-        const vy = (-v[gy * nx + gx] / peak) * 2.2; // canvas y points down
+        // In-plane velocity of the final time, held fixed (nearest grid value)
+        const gx = Math.min(nx - 1, Math.floor(pt.x * nx));
+        const gy = Math.max(0, Math.min(ny - 1, Math.floor((1 - pt.y) * ny)));
+        const step = 2.2 / (peak * c.height);
         if (animate) {
-          pt.x = (pt.x + vx + c.width) % c.width;
-          pt.y = (pt.y + vy + c.height) % c.height;
+          pt.x = (pt.x + u[gy * nx + gx] * step + 1) % 1;
+          pt.y = (pt.y - v[gy * nx + gx] * step + 1) % 1; // canvas y points down
         }
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 1.7, 0, Math.PI * 2);
+        ctx.arc(pt.x * c.width, pt.y * c.height, 1.7, 0, Math.PI * 2);
         ctx.fill();
       }
       if (animate) raf = requestAnimationFrame(renderFrame);
     };
     renderFrame();
     return () => cancelAnimationFrame(raf);
-  }, [heatmap, palette, animate]);
+  }, [heatmap, palette, animate, particles]);
 
   if (!heatmap) return null;
   return (
@@ -119,86 +119,85 @@ function ZetaSpiralInteractive({ result }: { result: LabResult }) {
   const curve = result.charts[0].series[0].points;
   const tStart = curve[0].x, tEnd = curve[curve.length - 1].x;
   const [tVal, setTVal] = useState<number>(detectedZeros[0]?.t ?? tStart);
-  const [playing, setPlaying] = useState<boolean>(true);
+  const [playing, setPlaying] = useState<boolean>(motionAllowed);
 
   // A new run can have another height range.
   useEffect(() => { setTVal(detectedZeros[0]?.t ?? tStart); }, [result]);
 
+  // One step per frame. The drawing below only follows the height, so it never asks for more.
   useEffect(() => {
+    if (!playing) return;
     let raf = 0;
-    let curT = tVal;
-    const draw = () => {
-      const c = canvasRef.current;
-      if (!c) return;
-      const ctx = c.getContext('2d')!;
-      const W = c.width, H = c.height;
-      ctx.clearRect(0, 0, W, H);
-      ctx.fillStyle = '#070b13';
-      ctx.fillRect(0, 0, W, H);
-
-      // Axes & origin glow
-      const cx = W * 0.5, cy = H * 0.52;
-      const scale = 68;
-      ctx.strokeStyle = 'rgba(148,163,184,0.18)';
-      ctx.beginPath();
-      ctx.moveTo(0, cy); ctx.lineTo(W, cy);
-      ctx.moveTo(cx, 0); ctx.lineTo(cx, H);
-      ctx.stroke();
-
-      // Path: partial sums of eta(1/2 + it) = sum (-1)^(n-1) n^(-1/2 - it) = (1 - 2^(1/2 - it)) zeta(1/2 + it)
-      const M = 140;
-      let re = 0, im = 0;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      for (let n = 1; n <= M; n++) {
-        const mag = Math.pow(n, -0.5) * (n % 2 === 1 ? 1 : -1);
-        const ang = -curT * Math.log(n);
-        re += mag * Math.cos(ang);
-        im += mag * Math.sin(ang);
-        ctx.lineTo(cx + re * scale, cy - im * scale);
-      }
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-
-      const { re: zr, im: zi } = zetaAt(0.5, curT);
-      const zMag = Math.hypot(zr, zi);
-
-      // The value zeta(1/2 + it)
-      const px = cx + zr * scale;
-      const py = cy - zi * scale;
-      const nearZero = zMag < 1e-3;
-      ctx.save();
-      ctx.shadowColor = nearZero ? '#4ade80' : '#f43f5e';
-      ctx.shadowBlur = nearZero ? 22 : 12;
-      ctx.fillStyle = nearZero ? '#4ade80' : '#f43f5e';
-      ctx.beginPath();
-      ctx.arc(px, py, nearZero ? 7 : 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      // Origin crosshair target
-      ctx.strokeStyle = 'rgba(74, 222, 128, 0.7)';
-      ctx.beginPath();
-      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.fillStyle = '#e2e8f0';
-      ctx.font = '12px ui-monospace, monospace';
-      ctx.fillText(`t = ${curT.toFixed(5)}   |ζ(1/2 + it)| = ${zMag.toFixed(6)}${nearZero ? '  zero' : ''}`, 14, 22);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillText('line: partial sums of η(1/2 + it), dot: ζ(1/2 + it)', 14, 40);
-
-      if (playing) {
-        curT += 0.025;
-        if (curT > tEnd) curT = tStart;
-        setTVal(curT);
-        raf = requestAnimationFrame(draw);
-      }
+    const step = () => {
+      setTVal((t) => (t + 0.025 > tEnd ? tStart : t + 0.025));
+      raf = requestAnimationFrame(step);
     };
-    draw();
+    raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [playing, tVal]);
+  }, [playing, tStart, tEnd]);
+
+  useEffect(() => {
+    const c = canvasRef.current;
+    if (!c) return;
+    const ctx = c.getContext('2d')!;
+    const W = c.width, H = c.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#070b13';
+    ctx.fillRect(0, 0, W, H);
+
+    // Axes & origin glow
+    const cx = W * 0.5, cy = H * 0.52;
+    const scale = 68;
+    ctx.strokeStyle = 'rgba(148,163,184,0.18)';
+    ctx.beginPath();
+    ctx.moveTo(0, cy); ctx.lineTo(W, cy);
+    ctx.moveTo(cx, 0); ctx.lineTo(cx, H);
+    ctx.stroke();
+
+    // Path: partial sums of eta(1/2 + it) = sum (-1)^(n-1) n^(-1/2 - it) = (1 - 2^(1/2 - it)) zeta(1/2 + it)
+    const M = 140;
+    let re = 0, im = 0;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    for (let n = 1; n <= M; n++) {
+      const mag = Math.pow(n, -0.5) * (n % 2 === 1 ? 1 : -1);
+      const ang = -tVal * Math.log(n);
+      re += mag * Math.cos(ang);
+      im += mag * Math.sin(ang);
+      ctx.lineTo(cx + re * scale, cy - im * scale);
+    }
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    const { re: zr, im: zi } = zetaAt(0.5, tVal);
+    const zMag = Math.hypot(zr, zi);
+
+    // The value zeta(1/2 + it)
+    const px = cx + zr * scale;
+    const py = cy - zi * scale;
+    const nearZero = zMag < 1e-3;
+    ctx.save();
+    ctx.shadowColor = nearZero ? '#4ade80' : '#f43f5e';
+    ctx.shadowBlur = nearZero ? 22 : 12;
+    ctx.fillStyle = nearZero ? '#4ade80' : '#f43f5e';
+    ctx.beginPath();
+    ctx.arc(px, py, nearZero ? 7 : 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Origin crosshair target
+    ctx.strokeStyle = 'rgba(74, 222, 128, 0.7)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '12px ui-monospace, monospace';
+    ctx.fillText(`t = ${tVal.toFixed(5)}   |ζ(1/2 + it)| = ${zMag.toFixed(6)}${nearZero ? '  zero' : ''}`, 14, 22);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText('line: partial sums of η(1/2 + it), dot: ζ(1/2 + it)', 14, 40);
+  }, [tVal]);
 
   return (
     <div className="viz-hero-card">
@@ -382,7 +381,7 @@ function YangMillsLatticeInteractive() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const L = 14;
   const [beta, setBeta] = useState<number>(2.0);
-  const [playing, setPlaying] = useState<boolean>(true);
+  const [playing, setPlaying] = useState<boolean>(motionAllowed);
   const [avgP, setAvgP] = useState<number>(0);
 
   // The links live in a ref, so that sweeps do not render the component
@@ -398,6 +397,8 @@ function YangMillsLatticeInteractive() {
     }
   };
   useEffect(() => { initLinks(true); }, []);
+  const [starts, setStarts] = useState(0);
+  const restart = (hot: boolean) => { initLinks(hot); setStarts((n) => n + 1); }; // drawn even while paused
 
   useEffect(() => {
     const qMul = (a: number[], b: number[]) => [
@@ -466,7 +467,7 @@ function YangMillsLatticeInteractive() {
     };
     sweepAndDraw();
     return () => cancelAnimationFrame(raf);
-  }, [beta, playing]);
+  }, [beta, playing, starts]);
 
   return (
     <div className="viz-hero-card">
@@ -474,8 +475,8 @@ function YangMillsLatticeInteractive() {
         <strong>Live 2D SU(2) Gauge Plaquette Field (⟨P⟩ = {avgP.toFixed(3)})</strong>
         <div className="viz-hero-tools">
           <button onClick={() => setPlaying((p) => !p)}>{playing ? 'Pause' : 'Play'}</button>
-          <button onClick={() => initLinks(true)}>Hot Start</button>
-          <button onClick={() => initLinks(false)}>Cold Start</button>
+          <button onClick={() => restart(true)}>Hot Start</button>
+          <button onClick={() => restart(false)}>Cold Start</button>
         </div>
       </div>
       <canvas ref={canvasRef} width={420} height={190} className="hero-canvas" style={{ maxWidth: 420, margin: '0 auto' }} />
@@ -492,13 +493,13 @@ function YangMillsLatticeInteractive() {
 // ---------- 6. HodgeCycles: Projection of the Fermat Curve z1^d + z2^d = 1 ----------
 function CalabiYauInteractive({ degree }: { degree: number }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [rotY, setRotY] = useState(0.5);
-  const [autoSpin, setAutoSpin] = useState(true);
+  const angleRef = useRef(0.5); // survives pausing, so that the picture stays where it stopped
+  const [drags, setDrags] = useState(0);
+  const [autoSpin, setAutoSpin] = useState(motionAllowed);
   const d = degree;
 
   useEffect(() => {
     let raf = 0;
-    let angle = rotY;
     const draw = () => {
       const c = canvasRef.current;
       if (!c) return;
@@ -510,7 +511,7 @@ function CalabiYauInteractive({ degree }: { degree: number }) {
 
       const cx = W / 2, cy = H / 2;
       const scale = 88;
-      const cosA = Math.cos(angle), sinA = Math.sin(angle);
+      const cosA = Math.cos(angleRef.current), sinA = Math.sin(angleRef.current);
       const cosB = Math.cos(0.45), sinB = Math.sin(0.45);
 
       const proj = (x: number, y: number, z: number): [number, number] => {
@@ -555,13 +556,13 @@ function CalabiYauInteractive({ degree }: { degree: number }) {
       ctx.fillText(`z₁^${d} + z₂^${d} = 1, drawn in ${d * d} patches`, 14, 20);
 
       if (autoSpin) {
-        angle += 0.012;
+        angleRef.current += 0.012;
         raf = requestAnimationFrame(draw);
       }
     };
     draw();
     return () => cancelAnimationFrame(raf);
-  }, [d, rotY, autoSpin]);
+  }, [d, drags, autoSpin]);
 
   return (
     <div className="viz-hero-card">
@@ -579,7 +580,8 @@ function CalabiYauInteractive({ degree }: { degree: number }) {
         onMouseMove={(e) => {
           if (e.buttons === 1) {
             setAutoSpin(false);
-            setRotY((r) => r + e.movementX * 0.015);
+            angleRef.current += e.movementX * 0.015;
+            setDrags((n) => n + 1);
           }
         }}
       />

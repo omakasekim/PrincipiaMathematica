@@ -1,11 +1,13 @@
-import { canvasText, newContainer, type FakeElement } from './dom';
+import { canvasText, newContainer, nextFrame, type FakeElement } from './dom';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EquationVisualizer } from '../src/components/EquationVisuals';
+import { LabVisualizer } from '../src/components/LabVisualizer';
 import { ViewportCanvas } from '../src/components/ViewportCanvas';
 import { EQUATION_ATLAS } from '../src/data/equationAtlas';
 import { DEFAULT_VORTEX_PARAMS, runVortexBlowup } from '../src/engines/vortexBlowup';
+import { runZetaZero } from '../src/engines/zetaZero';
 import { DEFAULT_HODGE_PARAMS, runHodgeCycles } from '../src/engines/hodgeCycles';
 
 /** Mounts a component; `show` renders it again with other props. */
@@ -96,5 +98,76 @@ describe('chart axes', () => {
     growth.all((e) => e.tagName === 'INPUT').forEach((slider, i) => enter(slider, [100, 0.8][i]));
     expect(growth.textContent).toContain('Rate r: 0.8');
     for (const label of canvasText(growth.find('canvas')).slice(0, 4)) expect(label.length).toBeLessThanOrEqual(6); // 39 px at 6 px each
+  });
+});
+
+describe('animations', () => {
+  const clears = (box: FakeElement) => box.find('canvas').getContext().calls.filter((c) => c.name === 'clearRect').length;
+  const frame = () => act(() => { nextFrame(); });
+  /** Everything drawn by the last frame, without the colours. */
+  const picture = (box: FakeElement, first: string) => {
+    const calls = box.find('canvas').getContext().calls;
+    return calls.slice(calls.map((c) => c.name).lastIndexOf(first)).map((c) => ({ name: c.name, args: c.args.filter((a) => typeof a === 'number') as number[] }));
+  };
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('the zeta picture is drawn once per frame, not as often as the processor can', async () => {
+    const result = runZetaZero({ tMin: 10, tMax: 30, samples: 200, gueCount: 30 });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false); // real time: act() would wait for the end of an endless loop
+    const box = newContainer();
+    const root = createRoot(box as never);
+    const settle = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    root.render(<LabVisualizer labId="ZetaZero" result={result} />);
+    await settle(150);
+    expect(clears(box)).toBeLessThanOrEqual(2); // and no frame has come yet
+    const before = clears(box);
+    nextFrame();
+    await settle(30);
+    expect(clears(box)).toBe(before + 1);
+    expect(box.textContent).toContain('Height t = 14.1597'); // first zero + 0.025
+    root.unmount();
+  });
+
+  it('pausing keeps the particles and the turned curve where they are', () => {
+    const flow = mount(<LabVisualizer labId="VortexBlowup" result={runVortexBlowup({ ...DEFAULT_VORTEX_PARAMS, tEnd: 0.3 })} />);
+    for (let i = 0; i < 20; i++) frame();
+    const flowing = picture(flow.box, 'drawImage');
+    click(flow.box.find('button', 'Pause'));
+    expect(picture(flow.box, 'drawImage')).toEqual(flowing);
+    flow.unmount();
+
+    const curve = mount(<LabVisualizer labId="HodgeCycles" result={runHodgeCycles(DEFAULT_HODGE_PARAMS)} />);
+    for (let i = 0; i < 20; i++) frame();
+    const turned = picture(curve.box, 'clearRect');
+    click(curve.box.find('button', 'Pause'));
+    frame();
+    // Pausing draws the next angle at most; the start angle is 20 steps away.
+    const a = turned.filter((c) => c.name === 'moveTo'), b = picture(curve.box, 'clearRect').filter((c) => c.name === 'moveTo');
+    expect(Math.max(...a.map((c, i) => Math.abs(c.args[0] - b[i].args[0])))).toBeLessThan(3); // pixels
+    curve.unmount();
+  });
+
+  it('a cold start of the paused lattice is shown at once', () => {
+    const { box, unmount } = mount(<LabVisualizer labId="YangMillsGap" result={{} as never} />);
+    for (let i = 0; i < 5; i++) frame();
+    click(box.find('button', 'Pause'));
+    click(box.find('button', 'Cold Start'));
+    expect(box.textContent).toContain('⟨P⟩ = 1.000');
+    unmount();
+  });
+
+  it('nothing moves by itself when the system asks for reduced motion, and every motion can be paused', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    const still = mount(<LabVisualizer labId="HodgeCycles" result={runHodgeCycles(DEFAULT_HODGE_PARAMS)} />);
+    expect(nextFrame()).toBe(0);
+    still.unmount();
+    vi.unstubAllGlobals();
+    for (const id of [45, 62, 63, 65, 66, 76]) {
+      const { box, unmount } = mount(<EquationVisualizer eq={EQUATION_ATLAS[id - 1]} />);
+      expect(nextFrame(), `#${id}`).toBe(1);
+      click(box.find('button', 'Pause'));
+      expect(nextFrame(), `#${id} paused`).toBe(0);
+      unmount();
+    }
   });
 });
