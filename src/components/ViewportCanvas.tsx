@@ -365,7 +365,8 @@ export function ViewportCanvas({
 }) {
   return (
     <div className="viewport-grid">
-      {hodgeDiamond && <HodgeDiamondView data={hodgeDiamond} />}
+      {/* The key drops the selected cell with the dimension: h^(4,4) does not exist on a curve. */}
+      {hodgeDiamond && <HodgeDiamondView key={hodgeDiamond.dim} data={hodgeDiamond} />}
       {charts.map((c) => (
         <ChartCanvas key={c.id} chart={c} />
       ))}
