@@ -333,19 +333,23 @@ function generateRandomXorSat(n: number, m: number, k: number, rng: () => number
   return rows;
 }
 
-// Backbone fraction of a satisfiable instance: solve again with each variable flipped.
+// Backbone fraction of a satisfiable instance: solve again with each variable flipped. A model found on
+// the way also shows that every other variable in which it differs is free, and saves their solver runs.
 // Null when a probe reaches its conflict limit, because the fraction is then not known.
-function computeBackboneFraction(n: number, clauses: number[][], model: boolean[]): number | null {
+export function computeBackboneFraction(n: number, clauses: number[][], model: boolean[], solve = solveCdcl): number | null {
   let frozen = 0;
+  const free = new Uint8Array(n);
   for (let v = 0; v < n; v++) {
-    const { status } = solveCdcl(n, [...clauses, [v * 2 + (model[v] ? 1 : 0)]]);
-    if (status === 'unknown') return null;
-    if (status === 'unsat') frozen++;
+    if (free[v]) continue;
+    const probe = solve(n, [...clauses, [v * 2 + (model[v] ? 1 : 0)]]);
+    if (probe.status === 'unknown') return null;
+    if (probe.model) probe.model.forEach((value, i) => { if (value !== model[i]) free[i] = 1; });
+    else frozen++;
   }
   return frozen / n;
 }
 
-/** Instances per density whose backbone is measured; each needs one more solver run per variable. */
+/** Instances per density whose backbone is measured; each needs up to one more solver run per variable. */
 const BACKBONE_INSTANCES = 4;
 
 const median = (sorted: number[]) => (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2;
