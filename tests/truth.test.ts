@@ -111,6 +111,26 @@ describe('SAT', () => {
     expect(sat.solveXorSat(3, [{ vars: [0, 1], rhs: 1 }, { vars: [0], rhs: 1 }]).frozen).toBe(2);
   });
 
+  it('backbone agrees with exhaustive search and needs few solver runs for loose formulas', () => {
+    const r = rng(23), n = 10;
+    let partly = 0;
+    for (let i = 0; i < 200; i++) {
+      const clauses = Array.from({ length: 10 + Math.floor(r() * 30) }, () => Array.from({ length: 3 }, () => Math.floor(r() * 2 * n)));
+      const models = Array.from({ length: 1 << n }, (_, m) => m).filter((m) => clauses.every((c) => c.some((l) => ((m >> (l >> 1)) & 1) === ((l & 1) ^ 1))));
+      if (models.length === 0) continue;
+      const always = models.reduce((a, b) => a & b), ever = models.reduce((a, b) => a | b);
+      const frozen = Array.from({ length: n }, (_, v) => ((always >> v) & 1) === ((ever >> v) & 1)).filter(Boolean).length;
+      expect(sat.computeBackboneFraction(n, clauses, sat.solveCdcl(n, clauses).model!)).toBe(frozen / n);
+      if (frozen > 0 && frozen < n) partly++;
+    }
+    expect(partly).toBeGreaterThan(20);
+    let runs = 0;
+    const count: typeof sat.solveCdcl = (...args) => { runs++; return sat.solveCdcl(...args); };
+    const loose = Array.from({ length: 50 }, () => [0, 1, 2].map(() => Math.floor(r() * 100)));
+    expect(sat.computeBackboneFraction(50, loose, sat.solveCdcl(50, loose).model!, count)).toBe(0);
+    expect(runs).toBeLessThan(45); // 50, one per variable, without the use of the models found on the way
+  });
+
   it('marks the right XOR thresholds', () => {
     const line = (k: 2 | 3 | 4) => sat.runPvsNPWitness({ ...sat.DEFAULT_SAT_PARAMS, k, mode: 'xorsat', alphaMin: 0.2, alphaMax: 1.4, numVars: 14, trialsPerAlpha: 6 }).charts[0].vLines![0].x;
     expect(line(2)).toBe(0.5);
@@ -225,6 +245,18 @@ describe('fluid solver', () => {
     const t = O.at(-1)!.x;
     expect((O.at(-1)!.y / 0.375 - 1) / (t * t)).toBeCloseTo(5 / 48, 2);
   });
+
+  it('agrees with a separate solver in velocity form (fixed steps, other code) at t = 2.5 on 16³', () => {
+    const reference = [
+      ['taylor-green', 0, 0.125, 0.68855, 2.16], ['taylor-green', 0.1, 0.02578, 0.08393, 0.737],
+      ['anti-parallel', 0, 0.00179, 0.02172, 1.442], ['dipole', 0, 1.50312, 1.68722, 4.1009], ['dipole', 0.1, 0.90915, 0.91193, 2.0262],
+    ] as const;
+    for (const [preset, viscosity, E, Omega, peak] of reference) {
+      const { charts } = fluid.runVortexBlowup({ ...fluid.DEFAULT_VORTEX_PARAMS, preset, viscosity, tEnd: 2.5 });
+      const last = [charts[0].series[0], charts[0].series[1], charts[1].series[0]].map((s) => s.points[s.points.length - 1].y);
+      [E, Omega, peak].forEach((v, i) => expect(Math.abs(last[i] - v), `${preset} ${viscosity} ${i}`).toBeLessThan(i < 2 ? 2e-5 : 2e-4));
+    }
+  }, 60_000);
 
   it('reaches the requested time for strong flows too', () => {
     const res = fluid.runVortexBlowup({ gridN: 16, viscosity: 0.05, amplitude: 4, tEnd: 1, cfl: 0.45, preset: 'dipole' });

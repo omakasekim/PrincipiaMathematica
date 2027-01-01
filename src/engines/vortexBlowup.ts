@@ -20,6 +20,23 @@ export const DEFAULT_VORTEX_PARAMS: VortexParams = {
   preset: 'taylor-green',
 };
 
+/** cos and sin of 2 pi k / n, and room for the three parts of a radix-3 step; made once per length. */
+interface FftPlan { cos: Float64Array; sin: Float64Array; parts: Float64Array[] }
+const PLANS = new Map<number, FftPlan>();
+
+function fftPlan(n: number): FftPlan {
+  let plan = PLANS.get(n);
+  if (!plan) {
+    plan = {
+      cos: Float64Array.from({ length: n }, (_, k) => Math.cos((2 * Math.PI * k) / n)),
+      sin: Float64Array.from({ length: n }, (_, k) => Math.sin((2 * Math.PI * k) / n)),
+      parts: n % 3 === 0 ? Array.from({ length: 6 }, () => new Float64Array(n / 3)) : [],
+    };
+    PLANS.set(n, plan);
+  }
+  return plan;
+}
+
 // Exact 1D DFT/FFT supporting powers of 2 (radix-2) and general N (e.g. 24 = 3*8 via radix-3+8 or Bluestein).
 export function fft1d(re: Float64Array, im: Float64Array, n: number, inverse: boolean): void {
   if ((n & (n - 1)) === 0) {
@@ -34,15 +51,12 @@ export function fft1d(re: Float64Array, im: Float64Array, n: number, inverse: bo
       }
     }
     const sign = inverse ? 1 : -1;
+    const { cos, sin } = fftPlan(n);
     for (let len = 2; len <= n; len <<= 1) {
-      const ang = (sign * 2 * Math.PI) / len;
-      const wRe = Math.cos(ang);
-      const wIm = Math.sin(ang);
-      const half = len >> 1;
+      const half = len >> 1, stride = n / len;
       for (let i = 0; i < n; i += len) {
-        let cRe = 1;
-        let cIm = 0;
         for (let k = 0; k < half; k++) {
+          const cRe = cos[k * stride], cIm = sign * sin[k * stride];
           const a = i + k;
           const b = a + half;
           const vr = re[b] * cRe - im[b] * cIm;
@@ -51,9 +65,6 @@ export function fft1d(re: Float64Array, im: Float64Array, n: number, inverse: bo
           im[b] = im[a] - vi;
           re[a] += vr;
           im[a] += vi;
-          const nr = cRe * wRe - cIm * wIm;
-          cIm = cRe * wIm + cIm * wRe;
-          cRe = nr;
         }
       }
     }
@@ -69,9 +80,7 @@ export function fft1d(re: Float64Array, im: Float64Array, n: number, inverse: bo
   // Exact radix-3 x radix-(n/3) decomposition (for N=24, 48)
   if (n % 3 === 0) {
     const m = n / 3;
-    const subRe0 = new Float64Array(m), subIm0 = new Float64Array(m);
-    const subRe1 = new Float64Array(m), subIm1 = new Float64Array(m);
-    const subRe2 = new Float64Array(m), subIm2 = new Float64Array(m);
+    const { cos, sin, parts: [subRe0, subIm0, subRe1, subIm1, subRe2, subIm2] } = fftPlan(n);
     for (let j = 0; j < m; j++) {
       subRe0[j] = re[3 * j]; subIm0[j] = im[3 * j];
       subRe1[j] = re[3 * j + 1]; subIm1[j] = im[3 * j + 1];
@@ -85,10 +94,8 @@ export function fft1d(re: Float64Array, im: Float64Array, n: number, inverse: bo
     const s3 = sign * (Math.sqrt(3) / 2);
     const scale = inverse ? 1 / 3 : 1;
     for (let k = 0; k < m; k++) {
-      const a1 = (sign * 2 * Math.PI * k) / n;
-      const w1r = Math.cos(a1), w1i = Math.sin(a1);
-      const a2 = 2 * a1;
-      const w2r = Math.cos(a2), w2i = Math.sin(a2);
+      const w1r = cos[k], w1i = sign * sin[k];
+      const w2r = cos[2 * k], w2i = sign * sin[2 * k];
 
       const x0r = subRe0[k], x0i = subIm0[k];
       const x1r = subRe1[k] * w1r - subIm1[k] * w1i;
@@ -136,6 +143,12 @@ export function fft1d(re: Float64Array, im: Float64Array, n: number, inverse: bo
   im.set(outIm);
 }
 
+/** A spectrum cut at 2/3 has many lines without any wave; their transform is zero too. */
+function isZero(re: Float64Array, im: Float64Array): boolean {
+  for (let i = 0; i < re.length; i++) if (re[i] !== 0 || im[i] !== 0) return false;
+  return true;
+}
+
 function fft3d(re: Float64Array, im: Float64Array, n: number, inverse: boolean): void {
   const lineRe = new Float64Array(n);
   const lineIm = new Float64Array(n);
@@ -145,6 +158,7 @@ function fft3d(re: Float64Array, im: Float64Array, n: number, inverse: boolean):
     for (let y = 0; y < n; y++) {
       const base = z * n2 + y * n;
       for (let x = 0; x < n; x++) { lineRe[x] = re[base + x]; lineIm[x] = im[base + x]; }
+      if (isZero(lineRe, lineIm)) continue;
       fft1d(lineRe, lineIm, n, inverse);
       for (let x = 0; x < n; x++) { re[base + x] = lineRe[x]; im[base + x] = lineIm[x]; }
     }
@@ -154,6 +168,7 @@ function fft3d(re: Float64Array, im: Float64Array, n: number, inverse: boolean):
     for (let x = 0; x < n; x++) {
       const base = z * n2 + x;
       for (let y = 0; y < n; y++) { lineRe[y] = re[base + y * n]; lineIm[y] = im[base + y * n]; }
+      if (isZero(lineRe, lineIm)) continue;
       fft1d(lineRe, lineIm, n, inverse);
       for (let y = 0; y < n; y++) { re[base + y * n] = lineRe[y]; im[base + y * n] = lineIm[y]; }
     }
@@ -165,6 +180,44 @@ function fft3d(re: Float64Array, im: Float64Array, n: number, inverse: boolean):
       for (let z = 0; z < n; z++) { lineRe[z] = re[base + z * n2]; lineIm[z] = im[base + z * n2]; }
       fft1d(lineRe, lineIm, n, inverse);
       for (let z = 0; z < n; z++) { re[base + z * n2] = lineRe[z]; im[base + z * n2] = lineIm[z]; }
+    }
+  }
+}
+
+/** Two real fields from their spectra with one transform: the inverse of A + iB is a + ib. */
+function realPair(ar: Float64Array, ai: Float64Array, br: Float64Array, bi: Float64Array, n: number): [Float64Array, Float64Array] {
+  const a = new Float64Array(ar.length), b = new Float64Array(ar.length);
+  for (let i = 0; i < a.length; i++) {
+    a[i] = ar[i] - bi[i];
+    b[i] = ai[i] + br[i];
+  }
+  fft3d(a, b, n, true);
+  return [a, b];
+}
+
+/** Velocity and vorticity on the grid. */
+function physicalFields(w: SpectralVec, u: SpectralVec, n: number) {
+  const [wx, wy] = realPair(w.xr, w.xi, w.yr, w.yi, n);
+  const [wz, ux] = realPair(w.zr, w.zi, u.xr, u.xi, n);
+  const [uy, uz] = realPair(u.yr, u.yi, u.zr, u.zi, n);
+  return { wx, wy, wz, ux, uy, uz };
+}
+
+/** Spectra of two real fields, given in re and im, with one transform: A = (F(k) + F*(-k)) / 2 and B = (F(k) - F*(-k)) / 2i. */
+function spectrumPair(re: Float64Array, im: Float64Array, br: Float64Array, bi: Float64Array, n: number): void {
+  fft3d(re, im, n, false);
+  for (let z = 0; z < n; z++) {
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const i = (z * n + y) * n + x;
+        const j = (((n - z) % n) * n + ((n - y) % n)) * n + ((n - x) % n);
+        if (j < i) continue;
+        const p = re[i], q = im[i], r = re[j], s = im[j];
+        re[i] = (p + r) / 2; im[i] = (q - s) / 2;
+        re[j] = (p + r) / 2; im[j] = (s - q) / 2;
+        br[i] = (q + s) / 2; bi[i] = (r - p) / 2;
+        br[j] = (q + s) / 2; bi[j] = (p - r) / 2;
+      }
     }
   }
 }
@@ -252,36 +305,17 @@ function computeRhs(wHat: SpectralVec, rhs: SpectralVec, n: number, nu: number):
   const uHat = allocVec(len);
   velocityFromVorticity(wHat, uHat, n);
 
-  const wPhys = {
-    xr: wHat.xr.slice(), xi: wHat.xi.slice(),
-    yr: wHat.yr.slice(), yi: wHat.yi.slice(),
-    zr: wHat.zr.slice(), zi: wHat.zi.slice(),
-  };
-  const uPhys = {
-    xr: uHat.xr.slice(), xi: uHat.xi.slice(),
-    yr: uHat.yr.slice(), yi: uHat.yi.slice(),
-    zr: uHat.zr.slice(), zi: uHat.zi.slice(),
-  };
-
-  fft3d(wPhys.xr, wPhys.xi, n, true);
-  fft3d(wPhys.yr, wPhys.yi, n, true);
-  fft3d(wPhys.zr, wPhys.zi, n, true);
-  fft3d(uPhys.xr, uPhys.xi, n, true);
-  fft3d(uPhys.yr, uPhys.yi, n, true);
-  fft3d(uPhys.zr, uPhys.zi, n, true);
+  const { wx, wy, wz, ux, uy, uz } = physicalFields(wHat, uHat, n);
 
   // Physical space cross product f = u x w
   const f = allocVec(len);
   for (let i = 0; i < len; i++) {
-    const ux = uPhys.xr[i], uy = uPhys.yr[i], uz = uPhys.zr[i];
-    const wx = wPhys.xr[i], wy = wPhys.yr[i], wz = wPhys.zr[i];
-    f.xr[i] = uy * wz - uz * wy;
-    f.yr[i] = uz * wx - ux * wz;
-    f.zr[i] = ux * wy - uy * wx;
+    f.xr[i] = uy[i] * wz[i] - uz[i] * wy[i];
+    f.xi[i] = uz[i] * wx[i] - ux[i] * wz[i]; // the y component, for the transform of a pair
+    f.zr[i] = ux[i] * wy[i] - uy[i] * wx[i];
   }
 
-  fft3d(f.xr, f.xi, n, false);
-  fft3d(f.yr, f.yi, n, false);
+  spectrumPair(f.xr, f.xi, f.yr, f.yi, n);
   fft3d(f.zr, f.zi, n, false);
   projectAndDealias(f, n);
 
@@ -461,28 +495,13 @@ function measureDiagnostics(wHat: SpectralVec, n: number) {
   }
 
   // Physical space fields for L_inf vorticity, max |u|, and mid-plane slice
-  const wPhys = {
-    xr: wHat.xr.slice(), xi: wHat.xi.slice(),
-    yr: wHat.yr.slice(), yi: wHat.yi.slice(),
-    zr: wHat.zr.slice(), zi: wHat.zi.slice(),
-  };
-  const uPhys = {
-    xr: uHat.xr.slice(), xi: uHat.xi.slice(),
-    yr: uHat.yr.slice(), yi: uHat.yi.slice(),
-    zr: uHat.zr.slice(), zi: uHat.zi.slice(),
-  };
-  fft3d(wPhys.xr, wPhys.xi, n, true);
-  fft3d(wPhys.yr, wPhys.yi, n, true);
-  fft3d(wPhys.zr, wPhys.zi, n, true);
-  fft3d(uPhys.xr, uPhys.xi, n, true);
-  fft3d(uPhys.yr, uPhys.yi, n, true);
-  fft3d(uPhys.zr, uPhys.zi, n, true);
+  const phys = physicalFields(wHat, uHat, n);
 
   let peakVort = 0;
   let maxU = 0;
   for (let i = 0; i < len; i++) {
-    const wm = Math.hypot(wPhys.xr[i], wPhys.yr[i], wPhys.zr[i]);
-    const um = Math.hypot(uPhys.xr[i], uPhys.yr[i], uPhys.zr[i]);
+    const wm = Math.hypot(phys.wx[i], phys.wy[i], phys.wz[i]);
+    const um = Math.hypot(phys.ux[i], phys.uy[i], phys.uz[i]);
     if (wm > peakVort) peakVort = wm;
     if (um > maxU) maxU = um;
   }
@@ -505,22 +524,22 @@ function measureDiagnostics(wHat: SpectralVec, n: number) {
       const zm = (zMid - 1 + n) % n;
       const zp = (zMid + 1) % n;
       const idx = zMid * n2 + iy * n + ix;
-      const wx = wPhys.xr[idx], wy = wPhys.yr[idx], wz = wPhys.zr[idx];
+      const wx = phys.wx[idx], wy = phys.wy[idx], wz = phys.wz[idx];
       const wm = Math.hypot(wx, wy, wz);
       slice[iy * n + ix] = wm;
-      sliceU[iy * n + ix] = uPhys.xr[idx];
-      sliceV[iy * n + ix] = uPhys.yr[idx];
+      sliceU[iy * n + ix] = phys.ux[idx];
+      sliceV[iy * n + ix] = phys.uy[idx];
 
       if (wm > 1e-6) {
         const ixp = zMid * n2 + iy * n + xp, ixm = zMid * n2 + iy * n + xm;
         const iyp = zMid * n2 + yp * n + ix, iym = zMid * n2 + ym * n + ix;
         const izp = zp * n2 + iy * n + ix, izm = zm * n2 + iy * n + ix;
-        const duxdx = (uPhys.xr[ixp] - uPhys.xr[ixm]) * inv2dx;
-        const duydy = (uPhys.yr[iyp] - uPhys.yr[iym]) * inv2dx;
-        const duzdz = (uPhys.zr[izp] - uPhys.zr[izm]) * inv2dx;
-        const s01 = 0.5 * ((uPhys.xr[iyp] - uPhys.xr[iym]) + (uPhys.yr[ixp] - uPhys.yr[ixm])) * inv2dx;
-        const s02 = 0.5 * ((uPhys.xr[izp] - uPhys.xr[izm]) + (uPhys.zr[ixp] - uPhys.zr[ixm])) * inv2dx;
-        const s12 = 0.5 * ((uPhys.yr[izp] - uPhys.yr[izm]) + (uPhys.zr[iyp] - uPhys.zr[iym])) * inv2dx;
+        const duxdx = (phys.ux[ixp] - phys.ux[ixm]) * inv2dx;
+        const duydy = (phys.uy[iyp] - phys.uy[iym]) * inv2dx;
+        const duzdz = (phys.uz[izp] - phys.uz[izm]) * inv2dx;
+        const s01 = 0.5 * ((phys.ux[iyp] - phys.ux[iym]) + (phys.uy[ixp] - phys.uy[ixm])) * inv2dx;
+        const s02 = 0.5 * ((phys.ux[izp] - phys.ux[izm]) + (phys.uz[ixp] - phys.uz[ixm])) * inv2dx;
+        const s12 = 0.5 * ((phys.uy[izp] - phys.uy[izm]) + (phys.uz[iyp] - phys.uz[iym])) * inv2dx;
         const [e1x, e1y, e1z] = maxEigenvector3x3(duxdx, s01, s02, duydy, s12, duzdz);
         const cosT = Math.abs((wx * e1x + wy * e1y + wz * e1z) / wm);
         alignSum += cosT;
