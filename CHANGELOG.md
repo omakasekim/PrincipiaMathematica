@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.2.1] - 2027-01-02
+
+### Fixed
+- HodgeCycles: changing to a variety of lower dimension could blank the whole page. The period integral is now named as one of the Fermat curve.
+- Atlas: an equation used the slider values of the last one for a moment, and going from #88 to #89 froze the page for about 20 seconds. The picker named the wrong equation under a filter, the cursor readout was off on wide and narrow pages, and "Jump to lab" started its run twice.
+- ZetaZero: the picture of ζ(1/2 + it) used all of one processor core. It now draws once per frame.
+- Charts: bars stand on zero and are no longer cut at the border, a conserved energy is drawn flat, long axis numbers keep their first digits, and both y axes are named. The mouse wheel scrolls the page over a chart that is not zoomed.
+- A solver or atlas file that fails to load no longer leaves the page blank or "Running…" forever.
+- YangMillsGap: correlator errors larger than 0.9 of the value were cut in the chart and the exports. Changing to four dimensions kept a lattice size that was not used.
+- GoldbachSieves: the circle method ignored its own N when it was larger than the range of the comet.
+- Share links no longer carry values that the solver would change without a word.
+- Pausing an animation keeps the picture where it is.
+
+### Added
+- Atlas cards work from the keyboard, charts and pictures have names for screen readers, every animation can be paused, and the system's reduced-motion setting is respected.
+- 31 new tests (74 in total), among them tests of the page itself.
+
+### Changed
+- VortexBlowup runs 1.5 to 2.2 times as fast, and PvsNPWitness 1.2 to 1.7 times, with the same results.
+
 ## [1.2.0] - 2026-12-24
 
 ### Fixed
