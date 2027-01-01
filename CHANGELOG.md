@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.2.2] - 2027-01-02
+
+### Fixed
+- Atlas on a phone or a narrow window: the chosen equation covered the list, which was left a few pixels wide. The list now stands above the equation, each over the full width.
+- Laboratories on a phone: the lab picker was wider than the screen, so the whole page scrolled sideways.
+- Atlas: a long formula was squeezed to a strip with two scroll bars, and cards with fractions showed a scroll bar they did not need.
+
+### Added
+- 4 new tests (78 in total) of the page layout by screen width.
+
 ## [1.2.1] - 2027-01-02
 
 ### Fixed
