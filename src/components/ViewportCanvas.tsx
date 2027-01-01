@@ -8,6 +8,9 @@ function ChartCanvas({ chart }: { chart: ChartSpec }) {
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
   const [zoom, setZoom] = useState<[number, number] | null>(null); // normalized [0..1, 0..1] X window
 
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+
   const toggleSeries = (name: string) => {
     setHidden((prev) => ({ ...prev, [name]: !prev[name] }));
   };
@@ -202,6 +205,7 @@ function ChartCanvas({ chart }: { chart: ChartSpec }) {
     const c = canvasRef.current;
     if (!c) return;
     const onWheel = (e: WheelEvent) => {
+      if (e.deltaY > 0 && !zoomRef.current) return; // nothing to zoom out of: let the page scroll
       e.preventDefault();
       const rect = c.getBoundingClientRect();
       const f = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));

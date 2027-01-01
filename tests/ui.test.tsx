@@ -61,6 +61,44 @@ describe('equation visuals on the page', () => {
   }, 60_000);
 });
 
+describe('mouse on charts', () => {
+  it('the readout of an atlas curve fits the cursor at every width', () => {
+    const { box } = mount(<EquationVisualizer eq={EQUATION_ATLAS[9]} />); // d = 12 t on [0, 10]
+    const canvas = box.find('canvas');
+    for (const width of [410, 820, 300]) {
+      canvas.rect = { left: 0, top: 0, width, height: 175 };
+      const at = (share: number) => {
+        act(() => { canvas.dispatch('mousemove', { clientX: (width * (44 + share * 352)) / 410 }); });
+        return box.textContent;
+      };
+      expect(at(0), `${width} px`).toContain('x = 0.000');
+      expect(at(0.5), `${width} px`).toContain('x = 5.000  →  y = 60.0000');
+    }
+  });
+
+  it('a readout does not keep the last value where the curve ends', () => {
+    const { box } = mount(<EquationVisualizer eq={EQUATION_ATLAS[97]} />); // no clock rests inside r = 1
+    const canvas = box.find('canvas');
+    canvas.rect = { left: 0, top: 0, width: 410, height: 175 };
+    act(() => { canvas.dispatch('mousemove', { clientX: 200 }); });
+    act(() => { canvas.dispatch('mousemove', { clientX: 50 }); });
+    expect(box.textContent).toContain('x = 0.205  →  y not defined');
+  });
+
+  it('the wheel scrolls the page when a chart has nothing to zoom out of', () => {
+    const { box } = mount(<ViewportCanvas charts={runHodgeCycles(DEFAULT_HODGE_PARAMS).charts} />);
+    const canvas = box.find('canvas');
+    canvas.rect = { left: 0, top: 0, width: 680, height: 240 };
+    const wheel = (deltaY: number) => { let scrolls = false; act(() => { scrolls = canvas.dispatch('wheel', { deltaY, clientX: 340 }); }); return scrolls; };
+    expect(wheel(100)).toBe(true);
+    expect(wheel(-100)).toBe(false); // zooms in
+    expect(box.textContent).toContain('Reset Zoom');
+    expect(wheel(100)).toBe(false); // zooms out again
+    expect(box.textContent).not.toContain('Reset Zoom');
+    expect(wheel(100)).toBe(true);
+  });
+});
+
 describe('chart axes', () => {
   /** Draws of the last frame after the background. */
   const drawn = (canvas: FakeElement) => {

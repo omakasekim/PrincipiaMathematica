@@ -1792,10 +1792,12 @@ function VisualExplorer({ eq }: { eq: EquationEntry }) {
         onMouseMove={(e) => {
           if (spec.kind === 'curve' && spec.evalCurve && spec.xRange) {
             const rect = e.currentTarget.getBoundingClientRect();
-            const f = Math.max(0, Math.min(1, (e.clientX - rect.left - 44) / Math.max(1, rect.width - 58)));
+            // The canvas is stretched to the width of the panel, and its borders of 44 and 14 with it.
+            const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * e.currentTarget.width;
+            const f = Math.max(0, Math.min(1, (px - 44) / (e.currentTarget.width - 58)));
             const x = spec.xRange[0] + f * ((spec.xMaxKey ? vals[spec.xMaxKey] : spec.xRange[1]) - spec.xRange[0]);
             const y = spec.evalCurve(x, vals);
-            if (Number.isFinite(y)) setHoverInfo(`x = ${x.toFixed(3)}  →  y = ${y.toFixed(4)}`);
+            setHoverInfo(`x = ${x.toFixed(3)}  →  y ${Number.isFinite(y) ? `= ${y.toFixed(4)}` : 'not defined'}`);
           }
         }}
         onMouseLeave={() => setHoverInfo('')}
