@@ -1,6 +1,6 @@
 # PrincipiaMathematica — Unified Hard-Math Laboratories Workbench
 
-A zero-backend, GitHub-Pages-ready computational mathematics laboratory uniting six Millennium-Prize-inspired and open-problem workbenches behind a single **Problem Selector Dropdown**, with all solvers executing client-side in a dedicated **Web Worker**.
+A zero-backend, GitHub-Pages-ready computational mathematics laboratory uniting six Millennium-Prize-inspired and open-problem workbenches behind a single **Problem Selector Dropdown**, with the lab solvers executing client-side in a dedicated **Web Worker**. The small live pictures and the atlas compute in the page itself.
 
 ## Six Laboratories
 
