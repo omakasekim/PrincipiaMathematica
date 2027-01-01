@@ -160,6 +160,14 @@ describe('SU(2) lattice', () => {
     for (const p of res.charts[0].series[0].points) expect(Math.abs(p.y - ym.besselRatio(p.x)), `beta = ${p.x}`).toBeLessThan(0.02);
   });
 
+  it('the correlator keeps its true errors, also where they are larger than the value', () => {
+    const params = { ...ym.DEFAULT_YANGMILLS_PARAMS, latticeL: 5 };
+    const points = [1, 2, 3, 4, 5, 6].flatMap((seed) => ym.runYangMillsGap({ ...params, seed }).charts[1].series[0].points);
+    const lost = points.filter((p) => p.yErr! > p.y);
+    expect(lost.length, 'points lost in noise').toBeGreaterThan(0); // the chart and the CSV said 0.9 of the value for each
+    expect(points.every((p) => Number.isFinite(p.yErr!))).toBe(true);
+  }, 30_000);
+
   it('gives no verdict on strong coupling when no point is there', () => {
     const res = ym.runYangMillsGap({ ...ym.DEFAULT_YANGMILLS_PARAMS, latticeL: 3, betaMin: 2, betaMax: 3, betaSteps: 4, thermSweeps: 2, measSweeps: 6 });
     expect(res.invariants.some((i) => i.name.includes('Strong'))).toBe(false);

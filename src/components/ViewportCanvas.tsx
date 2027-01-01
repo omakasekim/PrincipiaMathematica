@@ -143,7 +143,7 @@ function ChartCanvas({ chart }: { chart: ChartSpec }) {
           if (p.yErr && p.yErr > 0 && p.x >= xMin && p.x <= xMax) {
             const px = toX(p.x);
             const yHi = toY(p.y + p.yErr);
-            const yLo = toY(p.y - p.yErr);
+            const yLo = chart.yLog && p.y <= p.yErr ? padT + ph : toY(p.y - p.yErr); // down to zero: no end on this axis
             ctx.beginPath();
             ctx.moveTo(px, yHi); ctx.lineTo(px, yLo);
             ctx.moveTo(px - 3, yHi); ctx.lineTo(px + 3, yHi);

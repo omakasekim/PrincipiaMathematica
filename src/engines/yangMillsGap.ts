@@ -357,8 +357,8 @@ export function runYangMillsGap(params: YangMillsParams, onProgress?: ProgressCa
   });
 
   const corr = Array.from({ length: Math.floor(L / 2) + 1 }, (_, tau) => ({ x: tau, ...jackknife(profiles, (s) => correlator(s, tau)) }));
-  // The logarithmic chart can only show positive values.
-  const corrPts = corr.filter((c) => c.mean > 0).map((c) => ({ x: c.x, y: c.mean, yErr: Math.min(c.err, 0.9 * c.mean) }));
+  // The logarithmic chart can only show positive values. An error can still be larger than its value.
+  const corrPts = corr.filter((c) => c.mean > 0).map((c) => ({ x: c.x, y: c.mean, yErr: c.err }));
   const mEff = jackknife(profiles, (s) => Math.log(correlator(s, 0) / correlator(s, 1)));
 
   // Compare with I2/I1 where it must hold: everywhere in d = 2, at beta <= 1 in d = 3 and 4
