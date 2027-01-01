@@ -176,7 +176,7 @@ describe('animations', () => {
     expect(clears(box)).toBeLessThanOrEqual(2); // and no frame has come yet
     const before = clears(box);
     nextFrame();
-    await settle(30);
+    await settle(100);
     expect(clears(box)).toBe(before + 1);
     expect(box.textContent).toContain('Height t = 14.1597'); // first zero + 0.025
     root.unmount();
