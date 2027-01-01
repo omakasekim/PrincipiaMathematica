@@ -7,6 +7,7 @@ import { LabVisualizer } from '../src/components/LabVisualizer';
 import { ViewportCanvas } from '../src/components/ViewportCanvas';
 import { EQUATION_ATLAS } from '../src/data/equationAtlas';
 import { DEFAULT_VORTEX_PARAMS, runVortexBlowup } from '../src/engines/vortexBlowup';
+import { DEFAULT_SAT_PARAMS, runPvsNPWitness } from '../src/engines/pVsNpWitness';
 import { runZetaZero } from '../src/engines/zetaZero';
 import { DEFAULT_HODGE_PARAMS, runHodgeCycles } from '../src/engines/hodgeCycles';
 
@@ -126,6 +127,21 @@ describe('chart axes', () => {
     expect(Math.max(...line) - Math.min(...line)).toBeLessThan(2); // pixels; the energy changes by one part in 1e9
     const labels = canvasText(box.find('canvas')).slice(0, 5);
     expect(new Set(labels).size).toBe(5);
+  });
+
+  it('each axis says what it measures', () => {
+    const { charts } = runPvsNPWitness({ ...DEFAULT_SAT_PARAMS, numVars: 14, trialsPerAlpha: 6, alphaSteps: 5 });
+    const { box } = mount(<ViewportCanvas charts={[charts[0]]} />);
+    expect(canvasText(box.find('canvas')).filter((t) => t.includes('↑'))).toEqual(['CDCL Conflicts ↑', '↑ P(SAT)']);
+    expect(box.find('button', 'Median Conflicts').textContent).toContain('right axis');
+    const curve = mount(<EquationVisualizer eq={EQUATION_ATLAS[9]} />).box;
+    expect(canvasText(curve.find('canvas'))).toContain('↑ Distance d (m)');
+  });
+
+  it('the period integral is named as one of the Fermat curve, not of the surface', () => {
+    const result = runHodgeCycles(DEFAULT_HODGE_PARAMS);
+    expect(mount(<ViewportCanvas {...result} />).box.textContent).toContain('Fermat curve of degree 4: ∫₀¹ dx / (1 − x^4)^(3/4) ≈ 1.8540746773');
+    expect(result.notes.join()).toContain('Fermat curve');
   });
 
   it('long numbers keep their first digits', () => {

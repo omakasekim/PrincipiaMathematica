@@ -186,7 +186,12 @@ function ChartCanvas({ chart }: { chart: ChartSpec }) {
     ctx.fillStyle = '#cbd5e1';
     ctx.textAlign = 'center';
     ctx.fillText(chart.xLabel, padL + pw / 2, H - 4);
+    if (chart.yRightLabel) {
+      ctx.textAlign = 'right';
+      ctx.fillText(`${chart.yRightLabel} ↑`, W - 4, H - 4);
+    }
     ctx.textAlign = 'left';
+    ctx.fillText(`↑ ${chart.yLabel}`, 4, H - 4);
     ctx.fillStyle = '#e2e8f0';
     ctx.font = '600 12px system-ui, sans-serif';
     ctx.fillText(chart.title + (zoom ? '  [Zoomed — double-click to reset]' : ''), padL, 18);
@@ -251,7 +256,7 @@ function ChartCanvas({ chart }: { chart: ChartSpec }) {
               title="Click to toggle series visibility"
             >
               <i style={{ background: s.color }} />
-              {s.name}
+              {s.name}{s.yAxis === 'right' ? ' (right axis)' : ''}
             </button>
           ))}
           {zoom && <button className="legend-pill-btn" onClick={() => setZoom(null)}>Reset Zoom</button>}
@@ -318,10 +323,10 @@ function HodgeDiamondView({ data }: { data: HodgeDiamondData }) {
           <strong>Fermat X_{fermatInfo.degree} ⊂ ℂℙ^{fermatInfo.ambientDim}:</strong>{' '}
           {fermatInfo.totalHodgeTuples > 0
             ? `Shioda primitive Hodge tuples = ${fermatInfo.totalHodgeTuples} (linear-subspace cycles = ${fermatInfo.linearCycleRank})`
-            : 'Period integral evaluated via tanh-sinh quadrature'}
+            : 'no Hodge classes are counted for this dimension and degree'}
           {fermatInfo.periodIntegral && (
             <div className="mono-line">
-              {fermatInfo.periodIntegral.label} ≈ {fermatInfo.periodIntegral.re.toFixed(10)}
+              Fermat curve of degree {fermatInfo.degree}: {fermatInfo.periodIntegral.label} ≈ {fermatInfo.periodIntegral.re.toFixed(10)}
             </div>
           )}
         </div>

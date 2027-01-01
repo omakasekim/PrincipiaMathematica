@@ -10,7 +10,7 @@ export function formatTick(value: number, span: number, room = 7): string {
   if (Math.abs(value) < span * 1e-9) return '0';
   if (Math.max(Math.abs(value), span) >= 1e-2) {
     for (let digits = Math.max(0, Math.min(5, 2 - Math.floor(Math.log10(span)))); digits >= 0; digits--) {
-      const text = value.toFixed(digits);
+      const text = value.toFixed(digits).replace(/^-(?=[0.]+$)/, ''); // no "-0.00"
       if (text.length <= room) return text;
     }
   }

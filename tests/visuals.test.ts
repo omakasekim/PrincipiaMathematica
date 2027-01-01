@@ -69,6 +69,11 @@ describe('equation visuals', () => {
     expect(spec(45).evalScalar!({ solid: 2 }).value).toContain('E=12');
   });
 
+  it('zero has no sign', () => {
+    for (let theta = 0; theta <= 360; theta += 5) expect(spec(46).evalScalar!({ theta, n: 1 }).value, `${theta}°`).not.toMatch(/[-−] ?0\.000/);
+    expect(spec(46).evalScalar!({ theta: 180, n: 1 }).value).toBe('-1.000 + 0.000i');
+  });
+
   it('heat and energy visuals solve their equations', () => {
     const E = spec(79);
     const v = { nu: 0.2, amp: 1.5 }, h = 1e-5;

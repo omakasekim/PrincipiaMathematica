@@ -127,7 +127,9 @@ function singularValues(p: Record<string, number>): [number, number] {
 }
 
 function complexText(re: number, im: number): string {
-  return `${re.toFixed(3)} ${im < 0 ? '−' : '+'} ${Math.abs(im).toFixed(3)}i`;
+  // cos 270° is −2e-16 in double precision; it should read 0.000, not -0.000.
+  const [a, b] = [re, im].map((x) => (Math.abs(x) < 5e-4 ? 0 : x));
+  return `${a.toFixed(3)} ${b < 0 ? '−' : '+'} ${Math.abs(b).toFixed(3)}i`;
 }
 
 /** Share of satisfiable random 3-SAT formulas, solved one by one with the CDCL solver. */
@@ -1479,6 +1481,9 @@ function VisualExplorer({ eq }: { eq: EquationEntry }) {
           ctx.textAlign = 'left';
           ctx.fillStyle = '#38bdf8'; ctx.fillText(`— ${spec.curveLabels[0]}`, padL + 4, 12);
           if (spec.curveLabels[1]) { ctx.fillStyle = '#f97316'; ctx.fillText(`-- ${spec.curveLabels[1]}`, padL + 170, 12); }
+        } else if (spec.yLabel) {
+          ctx.textAlign = 'left';
+          ctx.fillText(`↑ ${spec.yLabel}`, padL + 4, 12);
         }
       } else if (spec.kind === 'bar' && spec.evalBars) {
         const bars = spec.evalBars(vals);

@@ -389,7 +389,7 @@ export function runHodgeCycles(params: HodgeParams, onProgress?: ProgressCallbac
     notes: [
       'Hodge numbers computed via Hirzebruch χ_y-genus generating-function power series and Lefschetz hyperplane theorem (with Künneth product formula for products).',
       fermatInfo?.periodIntegral
-        ? `Period integral ${fermatInfo.periodIntegral.label} ≈ ${fermatInfo.periodIntegral.re.toFixed(10)} (tanh–sinh quadrature).`
+        ? `Period integral of the Fermat curve of the same degree: ${fermatInfo.periodIntegral.label} ≈ ${fermatInfo.periodIntegral.re.toFixed(10)} (tanh–sinh quadrature).`
         : 'Every non-trivial algebraic cycle of codimension k defines a rational Hodge class in H^{k,k}(X, ℂ) ∩ H^{2k}(X, ℚ).',
     ],
     elapsedMs: performance.now() - t0,
