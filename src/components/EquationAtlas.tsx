@@ -97,6 +97,7 @@ export function EquationAtlas({
 
           <button
             className={pinnedOnly ? 'btn-primary' : ''}
+            aria-pressed={pinnedOnly}
             onClick={() => setPinnedOnly((v) => !v)}
             style={{ alignSelf: 'flex-end' }}
           >
@@ -116,7 +117,16 @@ export function EquationAtlas({
               <div
                 key={eq.id}
                 className={`eq-row${selected ? ' selected' : ''}`}
+                role="button"
+                tabIndex={0}
+                aria-pressed={selected}
+                aria-label={`#${eq.id} ${eq.name}, ${eq.level}${pinned ? ', pinned' : ''}`}
                 onClick={() => onSelectId(eq.id)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' && e.key !== ' ') return;
+                  e.preventDefault(); // the space bar would scroll the list
+                  onSelectId(eq.id);
+                }}
               >
                 <div className="eq-row-head">
                   <span className="eq-num">#{eq.id}</span>
@@ -146,7 +156,7 @@ export function EquationAtlas({
             </span>
             <span className="cat-pill">{activeEq.category}</span>
           </div>
-          <button onClick={() => onTogglePin(activeEq.id)}>
+          <button aria-pressed={isPinned} onClick={() => onTogglePin(activeEq.id)}>
             {isPinned ? '★ Pinned' : '☆ Pin'}
           </button>
         </div>

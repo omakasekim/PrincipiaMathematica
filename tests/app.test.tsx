@@ -5,10 +5,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { App } from '../src/components/App';
 import { runGoldbachSieves } from '../src/engines/goldbachSieves';
 import { runHodgeCycles } from '../src/engines/hodgeCycles';
+import { runPvsNPWitness } from '../src/engines/pVsNpWitness';
+import { runVortexBlowup } from '../src/engines/vortexBlowup';
+import { runYangMillsGap } from '../src/engines/yangMillsGap';
 import { runZetaZero } from '../src/engines/zetaZero';
 import type { LabResult } from '../src/engines/types';
 
-const ENGINES: Record<string, (params: never) => LabResult> = { ZetaZero: runZetaZero, HodgeCycles: runHodgeCycles, GoldbachSieves: runGoldbachSieves };
+const ENGINES: Record<string, (params: never) => LabResult> = {
+  ZetaZero: runZetaZero, HodgeCycles: runHodgeCycles, GoldbachSieves: runGoldbachSieves,
+  VortexBlowup: runVortexBlowup, PvsNPWitness: runPvsNPWitness, YangMillsGap: runYangMillsGap,
+};
 
 async function open(Page = App) {
   FakeWorker.all.length = 0;
@@ -84,6 +90,44 @@ describe('parameters', () => {
     expect(app.box.textContent).toContain('Lattice Extent L: 7');
     await app.choose(dim(), 4);
     expect(app.box.textContent).toContain('Lattice Extent L: 5');
+    await app.close();
+  });
+});
+
+describe('without a mouse or without the picture', () => {
+  const within = (e: FakeElement, test: (x: FakeElement) => boolean) => {
+    for (let n = e.parentNode; n; n = n.parentNode) if ('tagName' in n && test(n as FakeElement)) return true;
+    return false;
+  };
+  const nameless = (box: FakeElement) => {
+    const labelled = new Set(box.all((e) => e.tagName === 'LABEL').map((e) => e.getAttribute('for')));
+    return box.all((e) => ['BUTTON', 'SELECT', 'INPUT', 'CANVAS'].includes(e.tagName))
+      .filter((e) => !e.getAttribute('aria-label') && !(e.tagName === 'BUTTON' && e.textContent.trim()) && !within(e, (x) => x.tagName === 'LABEL') && !labelled.has(e.getAttribute('id') ?? '-'))
+      .map((e) => e.tagName);
+  };
+
+  it('every control and every picture of the labs has a name', async () => {
+    const app = await open();
+    for (const lab of ['ZetaZero', 'VortexBlowup', 'GoldbachSieves', 'PvsNPWitness', 'YangMillsGap', 'HodgeCycles']) {
+      if (lab !== 'ZetaZero') await app.choose(app.box.byId('lab-dropdown'), lab);
+      app.finish();
+      expect(app.box.all((e) => e.tagName === 'CANVAS').length, lab).toBeGreaterThan(0);
+      expect(nameless(app.box), lab).toEqual([]);
+    }
+    await app.close();
+  }, 60_000);
+
+  it('the cards of the atlas work from the keyboard', async () => {
+    const app = await open();
+    await app.click(app.box.byId('tab-atlas'));
+    await act(async () => { await import('../src/components/EquationAtlas'); });
+    expect(nameless(app.box)).toEqual([]);
+    const card = app.box.all((e) => (e.getAttribute('class') ?? '').startsWith('eq-row') && e.textContent.startsWith('#21'))[0];
+    expect(card.getAttribute('tabindex')).toBe('0');
+    let scrolls = true;
+    await act(async () => { scrolls = card.dispatch('keydown', { key: ' ' }); });
+    expect(scrolls).toBe(false);
+    expect(app.box.textContent).toContain('Equation #21');
     await app.close();
   });
 });

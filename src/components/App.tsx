@@ -392,6 +392,7 @@ export function App() {
           <button
             id="tab-labs"
             className={viewMode === 'labs' ? 'btn-primary' : ''}
+            aria-pressed={viewMode === 'labs'}
             onClick={() => setViewMode('labs')}
           >
             6 Hard-Math Labs
@@ -399,6 +400,7 @@ export function App() {
           <button
             id="tab-atlas"
             className={viewMode === 'atlas' ? 'btn-primary' : ''}
+            aria-pressed={viewMode === 'atlas'}
             onClick={() => setViewMode('atlas')}
           >
             100-Equation Atlas
@@ -440,7 +442,8 @@ export function App() {
           <>
             <span><strong>{meta.title}</strong> — {meta.subtitle}</span>
             <span className="status-right">
-              {toast ? toast : progress.status}
+              <span role="status">{toast}</span>
+              {!toast && progress.status}
               {running && (
                 <span className="prog-bar"><i style={{ width: `${Math.round(progress.fraction * 100)}%` }} /></span>
               )}
@@ -449,7 +452,10 @@ export function App() {
         ) : (
           <>
             <span><strong>100-Equation Atlas</strong> — Primary to PhD reference with live KaTeX, interactive evaluators &amp; one-click jump to connected hard labs</span>
-            <span className="status-right">{toast || `${pinnedEqIds.length} pinned`}</span>
+            <span className="status-right">
+              <span role="status">{toast}</span>
+              {!toast && `${pinnedEqIds.length} pinned`}
+            </span>
           </>
         )}
       </div>

@@ -1786,6 +1786,8 @@ function VisualExplorer({ eq }: { eq: EquationEntry }) {
       )}
       <canvas
         ref={canvasRef}
+        role="img"
+        aria-label={spec.subtitle}
         width={410}
         height={175}
         className="atlas-plot-canvas"

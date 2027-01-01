@@ -86,7 +86,7 @@ function VortexInteractive({ heatmap }: { heatmap?: HeatmapSpec }) {
       <div className="viz-hero-head">
         <strong>Mid-Plane |ω| with Particles in the Final Velocity Field (in-plane part)</strong>
         <div className="viz-hero-tools">
-          <select value={palette} onChange={(e) => setPalette(e.target.value as 'inferno' | 'plasma' | 'cyan')}>
+          <select aria-label="Colours" value={palette} onChange={(e) => setPalette(e.target.value as 'inferno' | 'plasma' | 'cyan')}>
             <option value="inferno">Inferno</option>
             <option value="plasma">Plasma</option>
             <option value="cyan">Cyan Glow</option>
@@ -96,6 +96,8 @@ function VortexInteractive({ heatmap }: { heatmap?: HeatmapSpec }) {
       </div>
       <canvas
         ref={canvasRef}
+        role="img"
+        aria-label={`${heatmap.title}, with particles in the velocity field`}
         width={680}
         height={250}
         className="hero-canvas"
@@ -210,7 +212,7 @@ function ZetaSpiralInteractive({ result }: { result: LabResult }) {
           ))}
         </div>
       </div>
-      <canvas ref={canvasRef} width={680} height={220} className="hero-canvas" />
+      <canvas ref={canvasRef} role="img" aria-label="ζ(1/2 + it) and partial sums of η in the complex plane, at the height t given below" width={680} height={220} className="hero-canvas" />
       <div className="viz-hero-foot">
         <label className="scrub-row">
           <span>Height t = {tVal.toFixed(4)}</span>
@@ -293,7 +295,7 @@ function GoldbachChordInteractive() {
         <strong>Interactive Goldbach Prime-Pair Chord Explorer</strong>
         <span className="muted">{pairs.slice(0, 5).map(([p, q]) => `${p}+${q}`).join(', ')}{pairs.length > 5 ? '…' : ''}</span>
       </div>
-      <canvas ref={canvasRef} width={680} height={190} className="hero-canvas" />
+      <canvas ref={canvasRef} role="img" aria-label={`The ${pairs.length} prime pairs with the sum ${evenN}, joined by arcs`} width={680} height={190} className="hero-canvas" />
       <div className="viz-hero-foot">
         <label className="scrub-row">
           <span>Even integer n = {evenN}</span>
@@ -479,7 +481,7 @@ function YangMillsLatticeInteractive() {
           <button onClick={() => restart(false)}>Cold Start</button>
         </div>
       </div>
-      <canvas ref={canvasRef} width={420} height={190} className="hero-canvas" style={{ maxWidth: 420, margin: '0 auto' }} />
+      <canvas ref={canvasRef} role="img" aria-label="Plaquettes of the lattice, one square each, from red for −1 to blue for +1" width={420} height={190} className="hero-canvas" style={{ maxWidth: 420, margin: '0 auto' }} />
       <div className="viz-hero-foot">
         <label className="scrub-row">
           <span>Live Coupling β = {beta.toFixed(2)} (low β: disordered, high β: ordered; exact ⟨P⟩ in the infinite plane = {besselRatio(beta).toFixed(3)})</span>
@@ -574,6 +576,8 @@ function CalabiYauInteractive({ degree }: { degree: number }) {
       </div>
       <canvas
         ref={canvasRef}
+        role="img"
+        aria-label={`Projection of the curve z₁^${d} + z₂^${d} = 1`}
         width={680}
         height={230}
         className="hero-canvas"

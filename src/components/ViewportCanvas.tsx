@@ -225,6 +225,8 @@ function ChartCanvas({ chart }: { chart: ChartSpec }) {
     <div className="chart-card">
       <canvas
         ref={canvasRef}
+        role="img"
+        aria-label={`${chart.title}: ${chart.series.map((s) => s.name).join(', ')}. The values are in the CSV export.`}
         width={680}
         height={240}
         onDoubleClick={() => setZoom(null)}
@@ -244,6 +246,7 @@ function ChartCanvas({ chart }: { chart: ChartSpec }) {
             <button
               key={s.name}
               className={`legend-pill-btn${hidden[s.name] ? ' is-hidden' : ''}`}
+              aria-pressed={!hidden[s.name]}
               onClick={() => toggleSeries(s.name)}
               title="Click to toggle series visibility"
             >
@@ -292,6 +295,8 @@ function HodgeDiamondView({ data }: { data: HodgeDiamondData }) {
                   key={`${e.p}-${e.q}`}
                   className={`diamond-cell${e.isMiddle ? ' middle-hkk' : ''}${isSel ? ' d-sel' : ''}${isSym ? ' d-sym' : ''}${isSerre ? ' d-serre' : ''}`}
                   title={`h^{${e.p},${e.q}} = ${e.val}`}
+                  aria-label={`h^{${e.p},${e.q}} = ${e.val}`}
+                  aria-pressed={Boolean(isSel)}
                   onClick={() => setSelectedCell([e.p, e.q])}
                 >
                   {e.val}
