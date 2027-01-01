@@ -75,6 +75,16 @@ describe('equation visuals', () => {
     for (const t of [0.5, 2]) expect((E.evalCurve!(t + h, v) - E.evalCurve!(t - h, v)) / (2 * h)).toBeCloseTo(-2 * v.nu * E.evalCurve2!(t, v), 6);
   });
 
+  it('the remark on the Goldbach formula holds for every n of the slider', () => {
+    const goldbach = spec(84), above: number[] = [];
+    for (let n = 10; n <= 2000; n += 2) {
+      const [counted, formula] = goldbach.evalBars!({ n });
+      if (formula.value > counted.value) above.push(n);
+    }
+    expect(above).toHaveLength(17); // for example n = 68: 2 pairs, and 2.69 from the formula
+    expect(goldbach.subtitle).toContain('usually too small');
+  });
+
   it('SAT bars are counted, not drawn from a formula', () => {
     expect(satisfiableShare(20, 2, 40)).toBeGreaterThan(0.95);
     expect(satisfiableShare(20, 7, 40)).toBeLessThan(0.1);

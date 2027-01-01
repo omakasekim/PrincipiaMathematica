@@ -1188,7 +1188,7 @@ export function getEquationVisualSpec(eq: EquationEntry): ResolvedVisualSpec {
     case 84:
       return {
         kind: 'bar',
-        subtitle: 'Counted partitions r₂(n) and the asymptotic formula for the same n (too small at this size)',
+        subtitle: 'Counted partitions r₂(n) and the asymptotic formula for the same n (usually too small at this size)',
         params: [{ key: 'n', label: 'Even n', min: 10, max: 2000, step: 2, defaultVal: 210 }],
         evalBars: (p) => [
           { label: 'r₂(n) counted', value: goldbachCount(p.n, PRIME_CACHE.isPrime, PRIME_CACHE.primes), color: '#38bdf8' },

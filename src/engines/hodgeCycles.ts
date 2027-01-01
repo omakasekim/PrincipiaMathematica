@@ -241,18 +241,18 @@ export function fermatHodgeAnalysis(dim: number, d: number): { totalHodgeTuples:
 
 // Tanh-Sinh (double-exponential) quadrature for Fermat curve period:
 // I(d, a, b) = int_0^1 x^a / (1 - x^d)^(b/d) dx = (1/d) * int_0^1 u^((a+1)/d - 1) * (1 - u)^(-b/d) du
-// Handles algebraic endpoint singularities to ~1e-13 accuracy.
+// Handles the algebraic endpoint singularities to ~1e-13 for d <= 10: the nodes reach u = 1e-133, because
+// the part below u contributes u^(1/d).
 export function integrateFermatPeriod(d: number, a = 0, b = d - 1): number {
   const alpha = (a + 1) / d - 1;
   const beta = -b / d;
   const h = 0.08;
   let sum = 0;
-  for (let k = -60; k <= 60; k++) {
+  for (let k = -66; k <= 66; k++) {
     const t = k * h;
     const sh = Math.sinh(t);
     const ch = Math.cosh(t);
     const arg = (Math.PI / 2) * sh;
-    if (Math.abs(arg) > 120) continue;
     const exp2 = Math.exp(-2 * Math.abs(arg));
     const u = arg >= 0 ? 1 / (1 + exp2) : exp2 / (1 + exp2);
     const oneMinusU = arg >= 0 ? exp2 / (1 + exp2) : 1 / (1 + exp2);

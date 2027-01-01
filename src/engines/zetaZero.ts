@@ -14,7 +14,7 @@ export const DEFAULT_ZETA_PARAMS: ZetaParams = {
   gueCount: 80,
 };
 
-// Riemann-Siegel theta function via Stirling asymptotic series (error below 1e-9 for t >= 6, below 1e-12 for t >= 14)
+// Riemann-Siegel theta function via Stirling asymptotic series (error below 4e-9 for t >= 6, below 1e-12 for t >= 10)
 export function riemannSiegelTheta(t: number): number {
   if (t <= 0) return 0;
   const t2 = t * t;

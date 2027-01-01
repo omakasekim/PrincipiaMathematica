@@ -146,6 +146,14 @@ describe('SU(2) lattice', () => {
   });
 });
 
+describe('accuracy stated in the comments', () => {
+  it('Riemann-Siegel theta', () => {
+    // Im ln Gamma(1/4 + it/2) - (t/2) ln pi, from the Stirling series after 30 shifts of the argument
+    const exact: [number, number][] = [[6, -3.527573970941372], [8, -3.4238346284788426], [10, -3.067074396289895], [14, -1.7829487004161475], [60, 37.30167302053297]];
+    for (const [t, value] of exact) expect(Math.abs(zeta.riemannSiegelTheta(t) - value), `t = ${t}`).toBeLessThan(t < 10 ? 4e-9 : 1e-12);
+  });
+});
+
 describe('Hodge numbers', () => {
   const binom = (n: bigint, k: bigint): bigint => { let r = 1n; for (let i = 1n; i <= k; i++) r = (r * (n - i + 1n)) / i; return r; };
 
@@ -172,6 +180,10 @@ describe('Hodge numbers', () => {
     const res = hodge.runHodgeCycles({ ...hodge.DEFAULT_HODGE_PARAMS, dim: 1, degree: 2 });
     expect(res.hodgeDiamond!.fermatInfo!.periodIntegral!.re).toBeCloseTo(Math.PI / 2, 9);
     expect(hodge.integrateFermatPeriod(3)).toBeCloseTo(1.7666387502854499, 8);
+    // Gamma(1/d)^2 / (d Gamma(2/d)); the ends of the interval weigh most for high degrees.
+    for (const [d, exact] of [[4, 1.8540746773013723], [7, 1.9450873688128445], [8, 1.9569216439065897], [10, 1.9714639489050163]]) {
+      expect(Math.abs(hodge.integrateFermatPeriod(d) - exact), `d = ${d}`).toBeLessThan(1e-12);
+    }
   });
 
   it('refuses degrees it cannot use instead of showing another variety', () => {
