@@ -1,0 +1,94 @@
+import { FakeWorker, newContainer, type FakeElement } from './dom';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { describe, expect, it, vi } from 'vitest';
+import { App } from '../src/components/App';
+import { runGoldbachSieves } from '../src/engines/goldbachSieves';
+import { runHodgeCycles } from '../src/engines/hodgeCycles';
+import { runZetaZero } from '../src/engines/zetaZero';
+import type { LabResult } from '../src/engines/types';
+
+const ENGINES: Record<string, (params: never) => LabResult> = { ZetaZero: runZetaZero, HodgeCycles: runHodgeCycles, GoldbachSieves: runGoldbachSieves };
+
+async function open(Page = App) {
+  FakeWorker.all.length = 0;
+  const box = newContainer();
+  const root = createRoot(box as never);
+  await act(async () => root.render(<Page />));
+  const worker = () => FakeWorker.all[FakeWorker.all.length - 1];
+  /** The worker finishes its last order. */
+  const finish = (w = worker()) => {
+    const order = w.sent[w.sent.length - 1];
+    act(() => {
+      try {
+        w.onmessage!({ data: { type: 'result', runId: order.runId, result: ENGINES[order.labId](order.params as never) } });
+      } catch (e) {
+        w.onmessage!({ data: { type: 'error', runId: order.runId, message: (e as Error).message } });
+      }
+    });
+  };
+  const click = (e: FakeElement) => act(async () => { e.dispatch('click'); });
+  const choose = (e: FakeElement, value: string | number) => act(async () => e.enter(String(value)));
+  return { box, worker, finish, click, choose, close: () => act(() => root.unmount()) };
+}
+
+describe('runs', () => {
+  it('a worker that fails is replaced, and the page says what happened', async () => {
+    const app = await open();
+    const dead = app.worker();
+    act(() => dead.onerror!({ message: '' })); // what a browser reports when the worker file is missing
+    const told = app.box.textContent;
+    await app.click(app.box.byId('btn-run'));
+    expect(app.worker(), 'the run went to the dead worker').not.toBe(dead);
+    expect(told).toContain('Solver error');
+    expect(told).toContain('Stopped with an error');
+    expect(app.worker().sent).toHaveLength(1);
+    app.finish();
+    expect(app.box.textContent).not.toContain('Solver error');
+    expect(app.box.textContent).toContain('Zeros Detected');
+    act(() => dead.onerror!({ message: 'late' })); // a replaced worker has no say any more
+    expect(app.box.textContent).not.toContain('late');
+    await app.close();
+  });
+
+  it('an error stays with its lab, and late answers of a cancelled run are dropped', async () => {
+    const app = await open();
+    app.finish();
+    await app.choose(app.box.byId('lab-dropdown'), 'HodgeCycles');
+    app.finish();
+    await app.choose(app.box.all((e) => e.tagName === 'SELECT')[1], 'complete-intersection');
+    await app.choose(app.box.all((e) => e.getAttribute('type') === 'text')[0], '2,12');
+    await app.click(app.box.byId('btn-run'));
+    await app.choose(app.box.byId('lab-dropdown'), 'ZetaZero'); // has a result, so the Hodge run goes on
+    app.finish();
+    expect(app.box.textContent).not.toContain('Solver error');
+    await app.choose(app.box.byId('lab-dropdown'), 'HodgeCycles');
+    expect(app.box.textContent).toContain('Solver error: Give one to six degrees');
+
+    await app.click(app.box.byId('btn-run'));
+    const old = app.worker();
+    await app.click(app.box.find('button', 'Cancel'));
+    app.finish(old);
+    expect(app.box.textContent).toContain('Cancelled');
+    await app.close();
+  });
+});
+
+describe('atlas tab', () => {
+  it('a missing atlas file leaves the page alive', async () => {
+    vi.doMock('../src/components/EquationAtlas', () => { throw new Error('Failed to fetch dynamically imported module'); });
+    vi.resetModules();
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { App: Page } = await import('../src/components/App');
+    const app = await open(Page);
+    await app.click(app.box.byId('tab-atlas'));
+    await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+    expect(app.box.textContent).toContain('could not be loaded');
+    await app.click(app.box.byId('tab-labs'));
+    expect(app.box.textContent).toContain('Parameters');
+    await app.close();
+    quiet.mockRestore();
+    vi.doUnmock('../src/components/EquationAtlas');
+    vi.resetModules();
+  });
+});

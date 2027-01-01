@@ -10,6 +10,7 @@ import type { HodgeParams } from '../engines/hodgeCycles';
 import type { WorkerResponse } from '../workers/computeWorker';
 import { THRESHOLD } from '../engines/pVsNpWitness';
 import { DEFAULT_ALL, encodeShareState, parseShareState, type AllParams } from '../state/shareState';
+import { ErrorBoundary } from './ErrorBoundary';
 import { ViewportCanvas } from './ViewportCanvas';
 import { TelemetryPanel } from './TelemetryPanel';
 import { LabVisualizer } from './LabVisualizer';
@@ -52,11 +53,12 @@ export function App() {
   const [pinnedEqIds, setPinnedEqIds] = useState<number[]>([46, 76, 81, 95]);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ fraction: number; status: string }>({ fraction: 0, status: 'Ready' });
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ lab: LabId; message: string } | null>(null);
   const [toast, setToast] = useState<string>('');
 
   const workerRef = useRef<Worker | null>(null);
   const runIdRef = useRef(0);
+  const runLabRef = useRef<LabId>('ZetaZero');
   const runParamsRef = useRef<unknown>(null);
   const busyRef = useRef(false);
 
@@ -75,15 +77,20 @@ export function App() {
         setRunning(false);
         setProgress({ fraction: 1, status: `Done (${msg.result.elapsedMs.toFixed(0)} ms)` });
       } else if (msg.type === 'error') {
-        setError(msg.message);
+        setError({ lab: runLabRef.current, message: msg.message });
         busyRef.current = false;
         setProgress({ fraction: 0, status: 'Stopped with an error' });
         setRunning(false);
       }
     };
+    // The worker itself failed, for example because its file could not be loaded. It answers nothing any more.
     w.onerror = (ev) => {
-      setError(ev.message || 'Worker error');
+      if (workerRef.current !== w) return;
+      w.terminate();
+      workerRef.current = null;
+      setError({ lab: runLabRef.current, message: ev.message || 'The solver could not be loaded. Check the connection, then run the lab again or reload the page' });
       busyRef.current = false;
+      setProgress({ fraction: 0, status: 'Stopped with an error' });
       setRunning(false);
     };
     workerRef.current = w;
@@ -94,6 +101,7 @@ export function App() {
     // A run that is still going on would delay this one: replace its worker.
     const w = busyRef.current || !workerRef.current ? spawnWorker() : workerRef.current;
     const params = customParams ?? allParams[labId];
+    runLabRef.current = labId;
     runParamsRef.current = params;
     busyRef.current = true;
     const runId = ++runIdRef.current;
@@ -136,7 +144,6 @@ export function App() {
   const handleLabChange = (nextLab: LabId) => {
     setActiveLab(nextLab);
     setViewMode('labs');
-    setError(null);
     const known = results[nextLab];
     if (!known) {
       runLab(nextLab, allParams[nextLab]);
@@ -437,7 +444,7 @@ export function App() {
         )}
       </div>
 
-      {error && <div className="error-banner">Solver error: {error}</div>}
+      {error && error.lab === activeLab && viewMode === 'labs' && <div className="error-banner" role="alert">Solver error: {error.message}</div>}
 
       {viewMode === 'labs' ? (
         <main className="workspace-grid">
@@ -471,18 +478,20 @@ export function App() {
           />
         </main>
       ) : (
-        <Suspense fallback={<div className="empty-state">Loading the equation atlas…</div>}>
-          <EquationAtlas
-            selectedId={selectedEqId}
-            pinnedIds={pinnedEqIds}
-            onSelectId={setSelectedEqId}
-            onTogglePin={togglePin}
-            onJumpToLab={(labId) => {
-              handleLabChange(labId);
-              runLab(labId, allParams[labId]);
-            }}
-          />
-        </Suspense>
+        <ErrorBoundary message="The equation atlas could not be loaded. The connection may be down, or the page was updated since it was opened.">
+          <Suspense fallback={<div className="empty-state">Loading the equation atlas…</div>}>
+            <EquationAtlas
+              selectedId={selectedEqId}
+              pinnedIds={pinnedEqIds}
+              onSelectId={setSelectedEqId}
+              onTogglePin={togglePin}
+              onJumpToLab={(labId) => {
+                handleLabChange(labId);
+                runLab(labId, allParams[labId]);
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
     </div>
   );
