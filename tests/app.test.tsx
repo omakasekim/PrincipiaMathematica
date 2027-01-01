@@ -74,6 +74,20 @@ describe('runs', () => {
   });
 });
 
+describe('parameters', () => {
+  it('the lattice shown is the lattice computed after a change to four dimensions', async () => {
+    const app = await open();
+    await app.choose(app.box.byId('lab-dropdown'), 'YangMillsGap');
+    const dim = () => app.box.all((e) => e.tagName === 'SELECT')[1];
+    await app.choose(dim(), 3);
+    await app.choose(app.box.all((e) => e.getAttribute('type') === 'range')[0], 7);
+    expect(app.box.textContent).toContain('Lattice Extent L: 7');
+    await app.choose(dim(), 4);
+    expect(app.box.textContent).toContain('Lattice Extent L: 5');
+    await app.close();
+  });
+});
+
 describe('atlas tab', () => {
   it('a missing atlas file leaves the page alive', async () => {
     vi.doMock('../src/components/EquationAtlas', () => { throw new Error('Failed to fetch dynamically imported module'); });

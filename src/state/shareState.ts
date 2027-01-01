@@ -37,25 +37,29 @@ type Rule =
 const range = (min: number, max: number, integer = false): Rule => ({ kind: 'range', min, max, integer });
 const oneOf = (...values: (string | number)[]): Rule => ({ kind: 'enum', values });
 
+/** Largest lattice the solver takes in this dimension. */
+export const maxLattice = (dim: YangMillsParams['dim']): number => (dim === 4 ? 5 : 7);
+
 /**
- * What a shared link may set, per lab. The ranges are the UI's slider and preset ranges, with room
- * for the parameters that have no control, so a crafted link cannot ask the worker for a sieve of
- * ten billion entries or a lab that does not exist.
+ * What a shared link may set, per lab. The ranges are the UI's slider and preset ranges, and the
+ * solver's own limits for the parameters that have no control. So a crafted link cannot ask the
+ * worker for a sieve of ten billion entries or a lab that does not exist, and the parameters shown
+ * and exported are always the ones the solver used.
  */
 const RULES: { [L in LabId]: Record<keyof AllParams[L], Rule> } = {
   VortexBlowup: {
     gridN: oneOf(16, 24, 32), viscosity: range(0, 0.1), amplitude: range(0.1, 4), tEnd: range(0.3, 2.5),
     cfl: range(0.05, 1), preset: oneOf('taylor-green', 'anti-parallel', 'dipole'),
   },
-  ZetaZero: { tMin: range(6, 200), tMax: range(16, 260), samples: range(100, 4000, true), gueCount: range(30, 180, true) },
-  GoldbachSieves: { nMax: range(1000, 80000, true), circleN: range(200, 4000, true), arcSamples: range(60, 2000, true) },
+  ZetaZero: { tMin: range(6, 200), tMax: range(16, 260), samples: range(200, 3000, true), gueCount: range(30, 180, true) },
+  GoldbachSieves: { nMax: range(1000, 80000, true), circleN: range(200, 4000, true), arcSamples: range(120, 800, true) },
   PvsNPWitness: {
     k: oneOf(2, 3, 4), numVars: range(14, 50, true), trialsPerAlpha: range(6, 30, true), alphaMin: range(0.1, 10),
-    alphaMax: range(0.2, 12), alphaSteps: range(2, 40, true), mode: oneOf('ksat', 'xorsat'), seed: range(0, 2 ** 32 - 1, true),
+    alphaMax: range(0.2, 12), alphaSteps: range(5, 25, true), mode: oneOf('ksat', 'xorsat'), seed: range(0, 2 ** 32 - 1, true),
   },
   YangMillsGap: {
     dim: oneOf(2, 3, 4), latticeL: range(3, 7, true), betaMin: range(0.05, 10), betaMax: range(0.1, 12),
-    betaSteps: range(2, 24, true), thermSweeps: range(0, 60, true), measSweeps: range(6, 30, true), seed: range(0, 2 ** 32 - 1, true),
+    betaSteps: range(4, 12, true), thermSweeps: range(0, 60, true), measSweeps: range(6, 30, true), seed: range(0, 2 ** 32 - 1, true),
   },
   HodgeCycles: {
     mode: oneOf('hypersurface', 'complete-intersection', 'product'), dim: range(1, 4, true), degree: range(1, 8, true),
@@ -82,14 +86,19 @@ export function sanitizeParams<L extends LabId>(lab: L, raw: unknown): AllParams
   }
   if (lab === 'YangMillsGap') {
     const p = out as YangMillsParams;
-    if (p.dim === 4 && p.latticeL > 5) p.latticeL = 5;
+    p.latticeL = Math.min(p.latticeL, maxLattice(p.dim));
+  }
+  if (lab === 'GoldbachSieves') {
+    const p = out as GoldbachParams;
+    p.nMax -= p.nMax % 2;
   }
   const lo = { ZetaZero: ['tMin', 'tMax'], PvsNPWitness: ['alphaMin', 'alphaMax'], YangMillsGap: ['betaMin', 'betaMax'] } as Record<string, [string, string]>;
   const pair = lo[lab];
   if (pair) {
     const o = out as unknown as Record<string, number>;
     const d = DEFAULT_ALL[lab] as unknown as Record<string, number>;
-    if (!(o[pair[0]] < o[pair[1]])) { o[pair[0]] = d[pair[0]]; o[pair[1]] = d[pair[1]]; }
+    const gap = lab === 'ZetaZero' ? 5 : 0; // the shortest window the solver takes
+    if (!(o[pair[0]] < o[pair[1]] && o[pair[0]] + gap <= o[pair[1]])) { o[pair[0]] = d[pair[0]]; o[pair[1]] = d[pair[1]]; }
   }
   return out;
 }

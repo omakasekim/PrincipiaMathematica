@@ -110,8 +110,8 @@ export function runGoldbachSieves(params: GoldbachParams, onProgress?: ProgressC
   onProgress?.(0.55, 'Evaluating Circle Method exponential sums S(α; N)');
 
   // 2. Circle Method Major vs Minor Arcs: |S(alpha; N)| = |sum_{p <= N} log(p) exp(2pi i alpha p)|
-  const cN = Math.min(nMax, Math.max(100, params.circleN));
-  const cPrimes = primes.filter((p) => p <= cN);
+  const cN = Math.max(100, params.circleN);
+  const cPrimes = cN <= nMax ? primes.filter((p) => p <= cN) : sievePrimes(cN).primes;
   const logP = cPrimes.map((p) => Math.log(p));
   const arcSamples = Math.max(120, Math.min(800, params.arcSamples));
   // Major arcs: |alpha - a/q| <= Q/(qN) with q <= Q. Everything else counts as minor.

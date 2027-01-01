@@ -9,7 +9,7 @@ import type { YangMillsParams } from '../engines/yangMillsGap';
 import type { HodgeParams } from '../engines/hodgeCycles';
 import type { WorkerResponse } from '../workers/computeWorker';
 import { THRESHOLD } from '../engines/pVsNpWitness';
-import { DEFAULT_ALL, encodeShareState, parseShareState, type AllParams } from '../state/shareState';
+import { DEFAULT_ALL, encodeShareState, maxLattice, parseShareState, type AllParams } from '../state/shareState';
 import { ErrorBoundary } from './ErrorBoundary';
 import { ViewportCanvas } from './ViewportCanvas';
 import { TelemetryPanel } from './TelemetryPanel';
@@ -308,14 +308,17 @@ export function App() {
             <button onClick={() => { const np: YangMillsParams = { ...p, dim: 3, latticeL: 5, betaMin: 0.4, betaMax: 3.6 }; updateParam('YangMillsGap', np); runLab('YangMillsGap', np); }}>3D SU(2)</button>
           </div>
           <label>Spacetime Dim d
-            <select value={p.dim} onChange={(e) => updateParam('YangMillsGap', { dim: Number(e.target.value) as 2 | 3 | 4 })}>
+            <select value={p.dim} onChange={(e) => {
+              const dim = Number(e.target.value) as YangMillsParams['dim'];
+              updateParam('YangMillsGap', { dim, latticeL: Math.min(p.latticeL, maxLattice(dim)) });
+            }}>
               <option value={2}>d = 2</option>
               <option value={3}>d = 3</option>
               <option value={4}>d = 4</option>
             </select>
           </label>
           <label>Lattice Extent L: <b>{p.latticeL}</b>
-            <input type="range" min={3} max={p.dim === 4 ? 5 : 7} step={1} value={p.latticeL} onChange={(e) => updateParam('YangMillsGap', { latticeL: +e.target.value })} />
+            <input type="range" min={3} max={maxLattice(p.dim)} step={1} value={p.latticeL} onChange={(e) => updateParam('YangMillsGap', { latticeL: +e.target.value })} />
           </label>
           <label>Meas. Sweeps: <b>{p.measSweeps}</b>
             <input type="range" min={6} max={30} step={2} value={p.measSweeps} onChange={(e) => updateParam('YangMillsGap', { measSweeps: +e.target.value })} />

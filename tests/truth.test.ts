@@ -65,6 +65,13 @@ describe('Goldbach', () => {
     for (let n = 4; n <= 3000; n += 2) expect(all[n]).toBe(gold.goldbachCount(n, isPrime, primes));
   });
 
+  it('the circle method uses its own N, also above the range of the comet', () => {
+    const chart = gold.runGoldbachSieves({ nMax: 1000, circleN: 4000, arcSamples: 120 }).charts[1];
+    const theta = gold.sievePrimes(4000).primes.reduce((a, p) => a + Math.log(p), 0);
+    expect(chart.title).toContain('S(α; 4000)');
+    expect(chart.series[0].points[0].y).toBeCloseTo(theta, 8); // 3911.1, not 956.2 for N = 1000
+  });
+
   it('does not take the arc at 1/6 (height N/2) for a minor arc', () => {
     const res = gold.runGoldbachSieves({ nMax: 6000, circleN: 4000, arcSamples: 800 });
     expect(Number(res.summary['S(0) / Minor Arc Max'])).toBeGreaterThan(4);

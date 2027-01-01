@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { EQUATION_ATLAS } from '../src/data/equationAtlas';
+import { runGoldbachSieves } from '../src/engines/goldbachSieves';
+import { runPvsNPWitness } from '../src/engines/pVsNpWitness';
+import { runYangMillsGap } from '../src/engines/yangMillsGap';
+import { runZetaZero } from '../src/engines/zetaZero';
 import { ATLAS_SIZE, DEFAULT_ALL, LAB_IDS, parseShareState, sanitizeParams } from '../src/state/shareState';
 
 const enc = (o: unknown) => btoa(JSON.stringify(o));
@@ -16,6 +20,18 @@ describe('share-link state', () => {
     expect(v).toEqual({ ...DEFAULT_ALL.VortexBlowup, preset: 'dipole' });
     expect(sanitizeParams('YangMillsGap', { dim: 4, latticeL: 7 }).latticeL).toBe(5);
     expect(sanitizeParams('ZetaZero', { tMin: 200, tMax: 30 })).toEqual(DEFAULT_ALL.ZetaZero);
+  });
+
+  it('a link gives no parameter that the solver would change without a word', () => {
+    const ym = sanitizeParams('YangMillsGap', { dim: 2, latticeL: 3, betaSteps: 24, thermSweeps: 0, measSweeps: 6 });
+    expect(runYangMillsGap(ym).charts[0].series[0].points).toHaveLength(ym.betaSteps);
+    const sat = sanitizeParams('PvsNPWitness', { mode: 'xorsat', alphaMin: 0.3, alphaMax: 1.4, alphaSteps: 40, trialsPerAlpha: 6 });
+    expect(runPvsNPWitness(sat).charts[0].series[0].points).toHaveLength(sat.alphaSteps);
+    const zeta = sanitizeParams('ZetaZero', { tMin: 20, tMax: 21, samples: 4000 });
+    const curve = runZetaZero(zeta).charts[0].series[0].points;
+    expect([curve.length - 1, curve[0].x, curve[curve.length - 1].x]).toEqual([zeta.samples, zeta.tMin, zeta.tMax]);
+    const gold = sanitizeParams('GoldbachSieves', { nMax: 1001, circleN: 4000 });
+    expect(runGoldbachSieves(gold).summary['Max Even N']).toBe(gold.nMax);
   });
 
   it('every default and every UI preset round-trips unchanged', () => {
