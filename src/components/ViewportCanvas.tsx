@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { ChartSpec, HeatmapSpec, HodgeDiamondData } from '../engines/types';
+import { formatTick, xInterval, yInterval } from './chartScale';
 
 function ChartCanvas({ chart }: { chart: ChartSpec }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -31,46 +32,13 @@ function ChartCanvas({ chart }: { chart: ChartSpec }) {
     ctx.fillRect(0, 0, W, H);
 
     const visibleSeries = chart.series.filter((s) => !hidden[s.name]);
-    let fullXMin = Infinity, fullXMax = -Infinity;
-    for (const s of visibleSeries) {
-      for (const p of s.points) {
-        if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
-        if (p.x < fullXMin) fullXMin = p.x;
-        if (p.x > fullXMax) fullXMax = p.x;
-      }
-    }
-    if (!isFinite(fullXMin)) { fullXMin = 0; fullXMax = 1; }
-    if (fullXMax === fullXMin) fullXMax = fullXMin + 1;
-
+    const [fullXMin, fullXMax] = xInterval(visibleSeries);
     const xMin = zoom ? fullXMin + zoom[0] * (fullXMax - fullXMin) : fullXMin;
     const xMax = zoom ? fullXMin + zoom[1] * (fullXMax - fullXMin) : fullXMax;
 
-    let yLMin = Infinity, yLMax = -Infinity;
-    let yRMin = Infinity, yRMax = -Infinity;
-    for (const s of visibleSeries) {
-      const right = s.yAxis === 'right';
-      for (const p of s.points) {
-        if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
-        if (p.x < xMin || p.x > xMax || (chart.yLog && p.y <= 0)) continue;
-        const yv = chart.yLog ? Math.log10(p.y) : p.y;
-        if (right) {
-          if (yv < yRMin) yRMin = yv;
-          if (yv > yRMax) yRMax = yv;
-        } else {
-          if (yv < yLMin) yLMin = yv;
-          if (yv > yLMax) yLMax = yv;
-        }
-      }
-    }
-    if (!isFinite(yLMin)) { yLMin = 0; yLMax = 1; }
-    if (yLMax === yLMin) { yLMin -= 0.5; yLMax += 0.5; }
-    if (!isFinite(yRMin)) { yRMin = 0; yRMax = 1; }
-    if (yRMax === yRMin) { yRMin -= 0.5; yRMax += 0.5; }
-
-    const yPadL = (yLMax - yLMin) * 0.08;
-    yLMin -= yPadL; yLMax += yPadL;
-    const yPadR = (yRMax - yRMin) * 0.08;
-    yRMin -= yPadR; yRMax += yPadR;
+    const log = chart.yLog ?? false;
+    const [yLMin, yLMax] = yInterval(visibleSeries.filter((s) => s.yAxis !== 'right'), [xMin, xMax], log);
+    const [yRMin, yRMax] = yInterval(visibleSeries.filter((s) => s.yAxis === 'right'), [xMin, xMax], log);
 
     const toX = (x: number) => padL + ((x - xMin) / (xMax - xMin)) * pw;
     const toYL = (y: number) => {
@@ -89,13 +57,13 @@ function ChartCanvas({ chart }: { chart: ChartSpec }) {
       const py = padT + (i / 4) * ph;
       ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(padL + pw, py); ctx.stroke();
       const val = yLMax - (i / 4) * (yLMax - yLMin);
-      const label = chart.yLog ? `1e${val.toFixed(1)}` : Math.abs(val) < 1e-2 && val !== 0 ? val.toExponential(1) : val.toFixed(2);
+      const label = chart.yLog ? `1e${val.toFixed(1)}` : formatTick(val, yLMax - yLMin);
       ctx.textAlign = 'right';
       ctx.fillText(label, padL - 6, py + 4);
       if (chart.yRightLabel) {
         const valR = yRMax - (i / 4) * (yRMax - yRMin);
         ctx.textAlign = 'left';
-        ctx.fillText(valR.toFixed(2), padL + pw + 6, py + 4);
+        ctx.fillText(formatTick(valR, yRMax - yRMin), padL + pw + 6, py + 4);
       }
     }
     for (let i = 0; i <= 5; i++) {
@@ -103,7 +71,7 @@ function ChartCanvas({ chart }: { chart: ChartSpec }) {
       ctx.beginPath(); ctx.moveTo(px, padT); ctx.lineTo(px, padT + ph); ctx.stroke();
       const val = xMin + (i / 5) * (xMax - xMin);
       ctx.textAlign = 'center';
-      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), px, H - 18);
+      ctx.fillText(formatTick(val, xMax - xMin), px, H - 18);
     }
 
     // Clipped plot region

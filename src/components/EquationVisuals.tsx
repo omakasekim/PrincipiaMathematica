@@ -4,6 +4,7 @@ import { countZerosBelow, hardyZ, riemannSiegelZ, zetaAt } from '../engines/zeta
 import { goldbachCount, sievePrimes, singularSeries } from '../engines/goldbachSieves';
 import { solveCdcl } from '../engines/pVsNpWitness';
 import { mulberry32 } from '../engines/yangMillsGap';
+import { formatTick, readableInterval } from './chartScale';
 import { fermatHodgeAnalysis, hodgeCompleteIntersection } from '../engines/hodgeCycles';
 
 type VisualKind =
@@ -1424,7 +1425,7 @@ function VisualExplorer({ eq }: { eq: EquationEntry }) {
           }
         }
         if (!isFinite(yMin)) { yMin = -1; yMax = 1; }
-        if (yMax === yMin) { yMin -= 1; yMax += 1; }
+        [yMin, yMax] = readableInterval([yMin, yMax]);
         const pyPad = (yMax - yMin) * 0.1; yMin -= pyPad; yMax += pyPad;
         const toX = (x: number) => padL + ((x - x0) / (x1 - x0)) * pw;
         const toY = (y: number) => padT + ph - ((y - yMin) / (yMax - yMin)) * ph;
@@ -1436,7 +1437,7 @@ function VisualExplorer({ eq }: { eq: EquationEntry }) {
           const py = padT + (i / 3) * ph;
           ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(padL + pw, py); ctx.stroke();
           ctx.textAlign = 'right';
-          ctx.fillText((yMax - (i / 3) * (yMax - yMin)).toFixed(2), padL - 5, py + 3);
+          ctx.fillText(formatTick(yMax - (i / 3) * (yMax - yMin), yMax - yMin, 6), padL - 5, py + 3);
         }
         if (yMin < 0 && yMax > 0) {
           ctx.strokeStyle = 'rgba(226,232,240,0.35)';

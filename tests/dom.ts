@@ -144,6 +144,7 @@ export class FakeElement extends FakeNode {
   getContext(): FakeContext { return (this.ctx ??= fakeContext()); }
   focus(): void { this.ownerDocument.activeElement = this; }
   click(): void { this.clicks++; }
+  enter(_value: string): void { throw new Error(`<${this.tagName}> takes no input`); }
 
   all(test: (e: FakeElement) => boolean): FakeElement[] {
     const out: FakeElement[] = [];
@@ -168,6 +169,7 @@ export class FakeElement extends FakeNode {
 class FakeField extends FakeElement {
   private current = '';
   checked = false;
+  get type(): string { return this.getAttribute('type') ?? (this.tagName === 'SELECT' ? 'select-one' : 'text'); }
   get value(): string {
     if (this.tagName === 'SELECT') return this.options.find((o) => o.selected)?.getAttribute('value') ?? '';
     return this.current;
@@ -175,6 +177,12 @@ class FakeField extends FakeElement {
   set value(v: string) {
     if (this.tagName === 'SELECT') for (const o of this.options) o.selected = o.getAttribute('value') === v;
     else this.current = v;
+  }
+  /** As a user does it: past the setter that React puts on the element itself. */
+  enter(value: string): void {
+    Object.getOwnPropertyDescriptor(FakeField.prototype, 'value')!.set!.call(this, value);
+    this.dispatch('input');
+    this.dispatch('change');
   }
 }
 
@@ -188,6 +196,8 @@ class FakeDocument extends FakeNode {
   readonly body: FakeElement;
   activeElement: FakeElement;
   defaultView: unknown = null;
+  /** React looks for this name to see that input events exist. */
+  oninput = null;
   constructor() {
     super(9, '#document', null);
     this.documentElement = new FakeElement('html', this);
