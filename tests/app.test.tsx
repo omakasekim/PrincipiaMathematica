@@ -89,6 +89,35 @@ describe('parameters', () => {
 });
 
 describe('atlas tab', () => {
+  it('the picker shows the open equation, whatever the filter', async () => {
+    const app = await open();
+    await app.click(app.box.byId('tab-atlas'));
+    await act(async () => { await import('../src/components/EquationAtlas'); });
+    const picker = app.box.byId('equation-dropdown') as FakeElement & { value: string };
+    expect(picker.value).toBe('81');
+    await app.choose(app.box.byId('atlas-level-dropdown'), 'Primary');
+    expect(app.box.textContent).toContain('Equation #81');
+    expect(picker.value).toBe('81'); // it said #1, and #1 could not be chosen
+    await app.choose(picker, 1);
+    expect(app.box.textContent).toContain('Equation #1');
+    await app.close();
+  });
+
+  it('a jump to a lab starts one run, and none when that lab is already at work', async () => {
+    const app = await open();
+    app.finish();
+    await app.click(app.box.byId('tab-atlas'));
+    await act(async () => { await import('../src/components/EquationAtlas'); });
+    const workers = FakeWorker.all.length;
+    await app.choose(app.box.byId('equation-dropdown'), 84);
+    await app.click(app.box.byId('btn-jump-lab'));
+    expect(FakeWorker.all.slice(workers - 1).flatMap((w) => w.sent.map((m) => m.labId))).toEqual(['ZetaZero', 'GoldbachSieves']);
+    await app.click(app.box.byId('tab-atlas'));
+    await app.click(app.box.byId('btn-jump-lab'));
+    expect(FakeWorker.all.slice(workers - 1).flatMap((w) => w.sent)).toHaveLength(2);
+    await app.close();
+  });
+
   it('a missing atlas file leaves the page alive', async () => {
     vi.doMock('../src/components/EquationAtlas', () => { throw new Error('Failed to fetch dynamically imported module'); });
     vi.resetModules();

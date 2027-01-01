@@ -75,7 +75,8 @@ export function EquationAtlas({
               value={activeEq.id}
               onChange={(e) => onSelectId(Number(e.target.value))}
             >
-              {filtered.map((eq) => (
+              {/* The open equation stays in the list: a selection without it would show the name of another one. */}
+              {(filtered.includes(activeEq) ? filtered : [activeEq, ...filtered]).map((eq) => (
                 <option key={eq.id} value={eq.id}>
                   #{eq.id} — {eq.name} [{eq.level}]
                 </option>

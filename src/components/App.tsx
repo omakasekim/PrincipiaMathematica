@@ -141,10 +141,17 @@ export function App() {
     setAllParams((prev) => ({ ...prev, [lab]: { ...prev[lab], ...patch } }));
   };
 
+  /** The lab shows a result, but its controls were moved since. */
+  const isOutdated = (lab: LabId): boolean => {
+    const known = results[lab];
+    return known !== undefined && JSON.stringify(known.params) !== JSON.stringify(allParams[lab]);
+  };
+
   const handleLabChange = (nextLab: LabId) => {
     setActiveLab(nextLab);
     setViewMode('labs');
     const known = results[nextLab];
+    if (running && runLabRef.current === nextLab) return; // its run is under way
     if (!known) {
       runLab(nextLab, allParams[nextLab]);
     } else if (!running) {
@@ -158,7 +165,7 @@ export function App() {
 
   const currentRun = results[activeLab] ?? null;
   const currentResult = currentRun?.result ?? null;
-  const outdated = currentRun !== null && JSON.stringify(currentRun.params) !== JSON.stringify(allParams[activeLab]);
+  const outdated = isOutdated(activeLab);
 
   const exportJson = () => {
     download(
@@ -490,7 +497,7 @@ export function App() {
               onTogglePin={togglePin}
               onJumpToLab={(labId) => {
                 handleLabChange(labId);
-                runLab(labId, allParams[labId]);
+                if (isOutdated(labId)) runLab(labId);
               }}
             />
           </Suspense>
